@@ -107,7 +107,7 @@ def verify_config(profile: dict) -> dict:
         if set(defaults.on_demand_skills) != set(expect["on_demand_skills"]):
             fail("on_demand_skills differ from profile")
     if expect.get("ordinary_conversation") and (
-        defaults.context_selection.enabled or defaults.stepwise.enabled or defaults.stepwise.lightweight
+        defaults.context_selection.enabled or defaults.stepwise.lightweight
     ):
         fail("profile requires the ordinary conversation path")
     if "time_allocation_contract_enabled" in expect and (

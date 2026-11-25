@@ -75,6 +75,27 @@ def test_gateway_workspace_preserves_skill_identity_and_approval(tmp_path: Path,
         assert after[key] == before[key]
 
 
+def _verify_config_profile(tmp_path: Path, defaults: dict) -> dict:
+    config = tmp_path / "config.json"
+    workspace = tmp_path / "ws"
+    workspace.mkdir(exist_ok=True)
+    config.write_text(json.dumps({"agents": {"defaults": {"workspace": str(workspace), **defaults}}}))
+    return _profile(tmp_path, config=str(config), workspace=str(workspace),
+                    expect={"ordinary_conversation": True})
+
+
+def test_verify_config_accepts_ordinary_conversation(tmp_path: Path) -> None:
+    # StepwiseConfig no longer has an `enabled` field; reading it must not crash.
+    result = launcher.verify_config(_verify_config_profile(tmp_path, {}))
+    assert result["workspace"] == str((tmp_path / "ws").resolve())
+
+
+def test_verify_config_rejects_lightweight_stepwise(tmp_path: Path) -> None:
+    profile = _verify_config_profile(tmp_path, {"stepwise": {"lightweight": True}})
+    with pytest.raises(SystemExit):
+        launcher.verify_config(profile)
+
+
 def _select(script: Path, config: Path, workspace: Path, profiles: Path, env: dict) -> subprocess.CompletedProcess:
     # Extract select_runtime_profile from the script and call it in isolation.
     text = script.read_text()
