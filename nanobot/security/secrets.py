@@ -13,6 +13,7 @@ _SECRET_NAMES = {"auth.json", "oauth.json", "credentials", "credentials.json", "
                  ".envrc", ".netrc", ".npmrc", ".pypirc", ".git-credentials"}
 _SECRET_FIELDS = re.compile(r"token|secret|password|api.?key|^access$|^refresh$", re.I)
 _VALUES: set[str] = set()
+_MANAGED_CONFIGS: set[str] = set()
 _PATTERNS = (
     (re.compile(r"(?<![0-9])\d{6,}:[A-Za-z0-9_-]{20,}\b"), "[REDACTED]"),  # also inside /bot<token>/
     (re.compile(r"\b(?:sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{16,}\b"), "[REDACTED]"),
@@ -44,6 +45,18 @@ def _instance_data_dir() -> Path | None:
         return None
 
 
+def set_managed_instance_configs(names: list[str]) -> None:
+    """Replace the other instances' config files this instance may read and edit."""
+    _MANAGED_CONFIGS.clear()
+    _MANAGED_CONFIGS.update(name.lower() for name in names)
+
+
+def _active_config_name() -> str:
+    from nanobot.config.loader import get_config_path
+
+    return get_config_path().expanduser().resolve(strict=False).name.lower()
+
+
 def _is_nanobot_credential_path(item: Path, parts: tuple[str, ...], name: str) -> bool:
     """Config files, OAuth tokens and env files that hold this instance's API keys."""
     data_dir = _instance_data_dir()
@@ -56,10 +69,13 @@ def _is_nanobot_credential_path(item: Path, parts: tuple[str, ...], name: str) -
             first = relative.parts[0].lower()
             if first == "auth":
                 return True
-            if len(relative.parts) == 1 and (
-                first == "env" or (first.startswith("config") and first.endswith(".json"))
-            ):
-                return True
+            if len(relative.parts) == 1:
+                if first == "env":
+                    return True
+                if first.startswith("config") and first.endswith(".json"):
+                    # The active config can never be opened, so it cannot widen its own list.
+                    if first == _active_config_name() or first not in _MANAGED_CONFIGS:
+                        return True
     if ".nanobot" in parts:
         after = parts[parts.index(".nanobot") + 1:]
         if after and (after[0] == "auth" or after == ("config.json",)):

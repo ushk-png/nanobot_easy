@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from nanobot.config.loader import set_config_path
-from nanobot.security.secrets import is_sensitive_path
+from nanobot.config.loader import load_config, set_config_path
+from nanobot.security.secrets import (
+    command_credential_target,
+    is_sensitive_path,
+    set_managed_instance_configs,
+)
 
 
 @pytest.fixture
@@ -16,6 +21,7 @@ def instance(tmp_path):
     config.parent.mkdir(parents=True)
     set_config_path(config)
     yield config.parent
+    set_managed_instance_configs([])
     set_config_path(Path.home() / ".nanobot" / "config.json")
 
 
@@ -51,3 +57,47 @@ def test_symlink_to_a_credential_file_is_still_blocked(instance, tmp_path) -> No
     link = tmp_path / "innocent.txt"
     link.symlink_to(instance / "env")
     assert is_sensitive_path(link)
+
+
+def _load_active(instance, config_name: str, managed: list[str]) -> None:
+    config = instance / config_name
+    config.write_text(json.dumps({"tools": {"manageInstanceConfigs": managed}}))
+    set_config_path(config)
+    load_config(config)
+
+
+def test_managed_instance_configs_are_opened_only_by_name(instance) -> None:
+    _load_active(instance, "config.json", ["config.genie.json"])
+    assert not is_sensitive_path(instance / "config.genie.json")
+    assert command_credential_target(f"cat {instance / 'config.genie.json'}") is None
+    for blocked in ("config.rees.json", "config.json", "env", "auth/xai.json"):
+        assert is_sensitive_path(instance / blocked)
+        assert command_credential_target(f"cat {instance / blocked}")
+
+
+def test_active_config_and_non_config_names_cannot_be_managed(instance) -> None:
+    _load_active(instance, "config.json", ["config.json", "Config.JSON", "env", "auth"])
+    assert is_sensitive_path(instance / "config.json")
+    assert is_sensitive_path(instance / "env")
+    assert is_sensitive_path(instance / "auth" / "xai.json")
+
+
+def test_symlink_under_a_managed_name_does_not_expose_another_file(instance) -> None:
+    (instance / "env").write_text("KEY=value")
+    _load_active(instance, "config.json", ["config.genie.json"])
+    (instance / "config.genie.json").symlink_to(instance / "env")
+    assert is_sensitive_path(instance / "config.genie.json")
+
+
+def test_loading_another_config_file_does_not_grant_access(instance) -> None:
+    _load_active(instance, "config.testy.json", [])
+    other = instance / "config.json"
+    other.write_text(json.dumps({"tools": {"manageInstanceConfigs": ["config.genie.json"]}}))
+    load_config(other)
+    assert is_sensitive_path(instance / "config.genie.json")
+
+
+def test_removing_the_setting_closes_access_again(instance) -> None:
+    _load_active(instance, "config.json", ["config.genie.json"])
+    _load_active(instance, "config.json", [])
+    assert is_sensitive_path(instance / "config.genie.json")

@@ -615,6 +615,9 @@ class ToolsConfig(Base):
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
     action_audit: ActionAuditConfig = Field(default_factory=ActionAuditConfig)
     ssrf_whitelist: list[str] = Field(default_factory=list)  # CIDR ranges to exempt from SSRF blocking (e.g. ["100.64.0.0/10"] for Tailscale)
+    # Other instances' config*.json files (names in this config's folder) that this instance's
+    # tools may read and edit. env, auth/ and the active config stay blocked.
+    manage_instance_configs: list[str] = Field(default_factory=list)
 
 
 class Config(BaseSettings):

@@ -62,6 +62,7 @@ def load_config(config_path: Path | None = None) -> Config:
             raise ValueError(f"Failed to load config from {path}: {e}") from e
 
     _apply_ssrf_whitelist(config)
+    _apply_managed_instance_configs(config, path)
     from nanobot.security.secrets import register_secrets
 
     register_secrets(config.model_dump(mode="json"))
@@ -73,6 +74,15 @@ def _apply_ssrf_whitelist(config: Config) -> None:
     from nanobot.security.network import configure_ssrf_whitelist
 
     configure_ssrf_whitelist(config.tools.ssrf_whitelist)
+
+
+def _apply_managed_instance_configs(config: Config, path: Path) -> None:
+    """Only the active config grants access to other instances' config files."""
+    if path.expanduser().resolve() != get_config_path().expanduser().resolve():
+        return
+    from nanobot.security.secrets import set_managed_instance_configs
+
+    set_managed_instance_configs(config.tools.manage_instance_configs)
 
 
 def save_config(config: Config, config_path: Path | None = None) -> None:
