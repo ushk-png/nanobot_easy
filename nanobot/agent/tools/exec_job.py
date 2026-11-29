@@ -18,7 +18,11 @@ from typing import Any
 from loguru import logger
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
-from nanobot.agent.tools.context import current_request_context, current_request_session_key
+from nanobot.agent.tools.context import (
+    current_pending_input_count,
+    current_request_context,
+    current_request_session_key,
+)
 from nanobot.agent.tools.schema import IntegerSchema, StringSchema, tool_parameters_schema
 
 _IS_WINDOWS = os.name == "nt"
@@ -26,6 +30,12 @@ JOB_DIR_NAME = ".nanobot/exec-jobs"
 DEFAULT_TAIL_LINES = 40
 MAX_TAIL_LINES = 400
 _TAIL_READ_BYTES = 64_000
+DEFAULT_WAIT_S = 600
+MAX_WAIT_S = 1800  # the default hard limit of a background job
+_WAIT_TICK_S = 1.0
+# A message that was already queued cannot be consumed until this tool returns.
+_WAIT_WITH_QUEUED_INPUT_S = 30.0
+_STALL_CHECK_S = 15.0
 
 
 def job_log_dir(workspace: str | os.PathLike[str]) -> Path:
@@ -54,6 +64,8 @@ class ExecJob:
     watcher: asyncio.Task | None = field(default=None, repr=False)
     # Chat that started the job: where its completion is announced once no turn is waiting on it.
     origin: dict[str, str] | None = None
+    # Tool calls blocked on this job right now: they report its end, so it is not announced too.
+    waiters: int = 0
 
     @property
     def state(self) -> str:
@@ -198,12 +210,44 @@ class ExecJobManager:
     async def _announce(self, job: ExecJob) -> None:
         # A job the model killed is already known to it. Every other ending (exit, failure, timeout) may happen
         # after the turn that started the job is over, when nothing would ever read the log again.
-        if self._announcer is None or job.origin is None or job.killed:
+        if self._announcer is None or job.origin is None or job.killed or job.waiters:
             return
         try:
             await self._announcer(job)
         except Exception:
             logger.exception("exec background job {} completion could not be announced", job.job_id)
+
+    async def wait(self, job: ExecJob, max_wait_s: float) -> str:
+        """Block until the job ends or there is a reason to give the turn back.
+
+        Returns "" when the job ended, else "input", "stalled" or "timeout". Cancelling the wait
+        (``/stop``) leaves the job running.
+        """
+        queued = current_pending_input_count.get()
+        queued_at_start = queued() if queued else 0
+        if queued_at_start:
+            max_wait_s = min(max_wait_s, _WAIT_WITH_QUEUED_INPUT_S)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max_wait_s
+        next_stall_check = loop.time() + _STALL_CHECK_S
+        job.waiters += 1
+        try:
+            while job.returncode is None:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return "input" if queued_at_start else "timeout"
+                if queued and queued() > queued_at_start:
+                    return "input"
+                if loop.time() >= next_stall_check:
+                    next_stall_check += _STALL_CHECK_S
+                    if permission_stall(read_tail(job.log_path, DEFAULT_TAIL_LINES)):
+                        return "stalled"
+                if job.watcher is None or job.watcher.done():
+                    return "timeout"  # nothing will record the end; do not spin
+                await asyncio.wait({job.watcher}, timeout=min(_WAIT_TICK_S, remaining))
+            return ""
+        finally:
+            job.waiters -= 1
 
     async def _kill(self, job: ExecJob) -> None:
         process = job.process
@@ -304,7 +348,7 @@ def exec_job_notice(job: ExecJob):
     )
 
 
-def format_job(job: ExecJob, tail_lines: int) -> str:
+def format_job(job: ExecJob, tail_lines: int, note: str = "") -> str:
     now = job.finished_at or time.time()
     lines = [
         f"job_id: {job.job_id}",
@@ -318,6 +362,8 @@ def format_job(job: ExecJob, tail_lines: int) -> str:
     if job.timed_out:
         lines.append(f"The job hit its {job.timeout}s limit and was terminated; "
                      "it may have partially completed. Verify actual state before retrying.")
+    if note:
+        lines.append(note)
     tail = read_tail(job.log_path, tail_lines)
     lines.append(f"--- last {tail_lines} log lines ---")
     lines.append(tail or "(no output yet)")
@@ -326,6 +372,14 @@ def format_job(job: ExecJob, tail_lines: int) -> str:
     result.job_evidence = {"target": result.execution_target,
                            "state": job.state, "exit_code": job.returncode}
     return result
+
+
+_WAIT_NOTES = {
+    "timeout": "Still running. Wait again, or end the turn; do not start the command again.",
+    "input": ("Stopped waiting because a new message is queued; the job is still running. "
+              "Handle the message, then wait again if needed."),
+    "stalled": "The log shows a permission prompt nobody can answer; the job may never finish.",
+}
 
 
 def format_untracked(job_id: str, log_dir: Path, tail_lines: int,
@@ -365,12 +419,19 @@ def format_untracked(job_id: str, log_dir: Path, tail_lines: int,
 @tool_parameters(
     tool_parameters_schema(
         action=StringSchema(
-            "status: state, exit code and log tail of one job; list: jobs of this "
-            "session; kill: terminate a running job (its process group).",
-            enum=["status", "list", "kill"],
+            "wait: block until the job ends, then report it; status: report it right now; "
+            "list: jobs of this session; kill: terminate a running job (its process group).",
+            enum=["wait", "status", "list", "kill"],
         ),
-        job_id=StringSchema("Job id returned by exec(background=true). Required for status/kill.",
-                            nullable=True),
+        job_id=StringSchema("Job id returned by exec(background=true). Required for "
+                            "wait/status/kill.", nullable=True),
+        max_wait_s=IntegerSchema(
+            DEFAULT_WAIT_S,
+            description=f"wait only: seconds to block (default {DEFAULT_WAIT_S}, max {MAX_WAIT_S}).",
+            minimum=1,
+            maximum=MAX_WAIT_S,
+            nullable=True,
+        ),
         tail_lines=IntegerSchema(
             DEFAULT_TAIL_LINES,
             description=f"Log lines to return (default {DEFAULT_TAIL_LINES}, max {MAX_TAIL_LINES}).",
@@ -412,11 +473,12 @@ class ExecJobTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Check or stop a background job started with exec(background=true). "
-            "action=status returns running/exited, the exit code and the log tail; "
-            "action=list lists this session's jobs; action=kill terminates a running "
-            "job. A job that is still running is not finished: check again later "
-            "instead of starting the same command again."
+            "Wait for, check or stop a background job started with exec(background=true). "
+            "When you need its result, use action=wait: it returns when the job ends, so do "
+            "not poll with action=status and do not run sleep commands. action=status reports "
+            "once; action=list lists this session's jobs; action=kill terminates a running "
+            "job. A job that is still running is not finished: never start the same command "
+            "again."
         )
 
     @property
@@ -428,6 +490,7 @@ class ExecJobTool(Tool):
         action: str,
         job_id: str | None = None,
         tail_lines: int | None = None,
+        max_wait_s: int | None = None,
         **kwargs: Any,
     ) -> str:
         owner = current_request_session_key()
@@ -441,10 +504,11 @@ class ExecJobTool(Tool):
                 f"{' '.join(job.command.split())[:120]}"
                 for job in jobs
             )
-        if action not in {"status", "kill"}:
-            return ToolResult.error(f"Error: unknown action {action!r}; use status, list or kill.")
+        if action not in {"wait", "status", "kill"}:
+            return ToolResult.error(
+                f"Error: unknown action {action!r}; use wait, status, list or kill.")
         if not job_id:
-            return ToolResult.error("Error: job_id is required for status and kill.")
+            return ToolResult.error("Error: job_id is required for wait, status and kill.")
         if action == "kill":
             job = await self._manager.kill(job_id, owner)
             if job is None:
@@ -452,7 +516,12 @@ class ExecJobTool(Tool):
             return format_job(job, lines)
         job = self._manager.get(job_id, owner)
         if job is not None:
-            return format_job(job, lines)
+            if action != "wait":
+                return format_job(job, lines)
+            limit = min(max(max_wait_s or DEFAULT_WAIT_S, 1), MAX_WAIT_S)
+            reason = await self._manager.wait(job, limit)
+            return format_job(job, lines, _WAIT_NOTES.get(reason, "") if job.returncode is None
+                              else "")
         if self._workspace and "/" not in job_id and "\\" not in job_id and ".." not in job_id:
             try:
                 directory = job_log_dir(self._workspace)

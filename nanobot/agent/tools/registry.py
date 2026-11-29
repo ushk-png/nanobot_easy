@@ -153,7 +153,7 @@ class ToolRegistry:
         if name == "exec_job" and isinstance(params, dict):
             return params.get("action") == "kill"
         if name == "codewhale" and isinstance(params, dict):
-            return params.get("action", "run") != "status"
+            return params.get("action", "run") not in {"status", "wait"}
         return False
 
     @classmethod

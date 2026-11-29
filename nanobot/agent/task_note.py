@@ -750,7 +750,7 @@ class TaskNote:
                           ensure_ascii=False)
 
     def mutation_error(self, name: str, params: dict) -> str | None:
-        if name == "exec_job" and params.get("action") in {"status", "list"}:
+        if name == "exec_job" and params.get("action") in {"wait", "status", "list"}:
             return None
         if self.reporting_only:
             return "Only the final report needs correction. Do not repeat or start state-changing work."
@@ -824,7 +824,7 @@ class TaskNote:
         if isinstance(tool, (ExecTool, ExecJobTool)):
             target = getattr(result, "execution_target", None) or target
         read_only = bool(getattr(tool, "read_only", True)) or (
-            isinstance(tool, ExecJobTool) and params.get("action") in {"status", "list"}) or (
+            isinstance(tool, ExecJobTool) and params.get("action") in {"wait", "status", "list"}) or (
             isinstance(tool, ApplyPatchTool) and bool(params.get("dry_run")))
         event = {"name": name, "status": status, "target": target,
                  "mutating": not read_only,

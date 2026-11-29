@@ -36,7 +36,8 @@ _SHELL_BREAKS = frozenset({";", "&&", "||", "|"})
 _DETACH_NOTE = (
     "Codewhale keeps running after this reply. The 600s foreground exec cap "
     "does not apply and this run is not killed for taking too long. "
-    "Poll the same job. Do not start a second run for this task. "
+    "Wait for this job with action=wait instead of polling or sleeping. "
+    "Do not start a second run for this task. "
     "If it has already stopped, resume that session id instead of launching a new one."
 )
 
@@ -155,8 +156,9 @@ def _annotate(result: ToolResult, note: str) -> ToolResult:
 @tool_parameters(
     tool_parameters_schema(
         action=StringSchema(
-            "run: start or resume a coding task. status: check one detached job.",
-            enum=["run", "status"],
+            "run: start or resume a coding task. wait: block until a detached job ends, then "
+            "report it. status: report it right now.",
+            enum=["run", "wait", "status"],
             nullable=True,
         ),
         prompt=StringSchema(
@@ -171,7 +173,7 @@ def _annotate(result: ToolResult, note: str) -> ToolResult:
             "Resume this Codewhale session instead of starting a new one.",
             nullable=True,
         ),
-        job_id=StringSchema("Job id returned by run. Required for status.", nullable=True),
+        job_id=StringSchema("Job id returned by run. Required for wait/status.", nullable=True),
         tail_lines=IntegerSchema(
             80,
             description="Log lines to include for status (1-200).",
@@ -333,11 +335,11 @@ class CodewhaleTool(Tool):
     ) -> str:
         del kwargs
         selected = action or "run"
-        if selected == "status":
+        if selected in {"status", "wait"}:
             if not job_id:
-                return ToolResult.error("Error: status requires job_id.")
+                return ToolResult.error(f"Error: {selected} requires job_id.")
             jobs = await self._jobs()
-            result = await jobs.execute(action="status", job_id=job_id, tail_lines=tail_lines or 80)
+            result = await jobs.execute(action=selected, job_id=job_id, tail_lines=tail_lines or 80)
             if isinstance(result, ToolResult) and result.is_error:
                 return result
             text = str(result)
@@ -352,7 +354,7 @@ class CodewhaleTool(Tool):
             return _annotate(result if isinstance(result, ToolResult) else ToolResult(str(result)), note)
 
         if selected != "run":
-            return ToolResult.error("Error: action must be run or status.")
+            return ToolResult.error("Error: action must be run, wait or status.")
         if not prompt or not prompt.strip():
             return ToolResult.error("Error: run requires a prompt.")
         if session_id and not _SESSION_ID_RE.fullmatch(session_id):
@@ -366,7 +368,7 @@ class CodewhaleTool(Tool):
                 return ToolResult.error("Error: 다른 대화에서 같은 작업공간을 수정하는 코드웨일 작업이 실행 중입니다.")
             return ToolResult.error(
                 f"Error: codewhale job {job.job_id} is still running. "
-                "Poll it with action=status. Do not start another run."
+                "Wait for it with action=wait. Do not start another run."
             )
         binary = self._resolve_binary()
         if not binary:

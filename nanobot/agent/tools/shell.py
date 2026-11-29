@@ -500,9 +500,9 @@ class ExecTool(Tool):
         result = ToolResult(
             f"Background job started. job_id: {job.job_id}\n"
             f"pid: {job.pid}\nlog: {job.log_path}\ntimeout: {limit}\n"
-            "The command keeps running after this reply. Check it with "
-            f"exec_job(action='status', job_id='{job.job_id}') before reporting "
-            "completion; do not start the same command again while it runs."
+            "The command keeps running after this reply. Wait for it with "
+            f"exec_job(action='wait', job_id='{job.job_id}') before reporting "
+            "completion (do not poll or sleep); do not start the same command again while it runs."
         )
         result.execution_target = f"exec-job://{job.job_id}"
         return result

@@ -10,7 +10,12 @@ import sys
 
 import pytest
 
-from nanobot.agent.tools.context import RequestContext, bind_request_context, reset_request_context
+from nanobot.agent.tools.context import (
+    RequestContext,
+    bind_request_context,
+    current_pending_input_count,
+    reset_request_context,
+)
 from nanobot.agent.tools.exec_job import ExecJobManager, ExecJobTool
 from nanobot.agent.tools.registry import ToolRegistry, is_tool_error_result
 from nanobot.agent.tools.shell import ExecTool
@@ -176,3 +181,96 @@ def test_exec_job_kill_requires_intent_metadata_but_status_does_not():
     assert ToolRegistry._requires_intent_metadata("exec_job", {"action": "kill"}) is True
     assert ToolRegistry._requires_intent_metadata("exec_job", {"action": "status"}) is False
     assert ToolRegistry._requires_intent_metadata("exec", {"command": "x", "background": True}) is True
+
+
+async def test_wait_returns_when_the_job_ends_and_is_not_announced_again(tmp_path):
+    manager = ExecJobManager()
+    announced = []
+
+    async def announce(job):
+        announced.append(job.job_id)
+
+    manager.set_announcer(announce)
+    exec_tool = ExecTool(working_dir=str(tmp_path), job_manager=manager)
+    jobs = ExecJobTool(manager=manager, workspace=str(tmp_path))
+    token = bind_request_context(RequestContext(channel="cli", chat_id="direct",
+                                                session_key="cli:direct"))
+    try:
+        job_id = _job_id(await exec_tool.execute(command="sleep 0.5; echo done", background=True))
+        result = await jobs.execute(action="wait", job_id=job_id)
+    finally:
+        reset_request_context(token)
+
+    assert "state: exited" in result and "done" in result
+    assert result.job_evidence["exit_code"] == 0
+    assert announced == []
+
+
+async def test_wait_times_out_or_is_cancelled_without_touching_the_job(tmp_path):
+    manager = ExecJobManager()
+    exec_tool = ExecTool(working_dir=str(tmp_path), job_manager=manager)
+    jobs = ExecJobTool(manager=manager, workspace=str(tmp_path))
+    job_id = _job_id(await exec_tool.execute(command="sleep 30", background=True))
+    job = manager.get(job_id)
+    try:
+        result = await jobs.execute(action="wait", job_id=job_id, max_wait_s=1)
+        assert "state: running" in result and "Still running" in result
+
+        waiting = asyncio.create_task(jobs.execute(action="wait", job_id=job_id))
+        await asyncio.sleep(0.1)
+        waiting.cancel()  # what /stop does to the turn
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert job.returncode is None and job.waiters == 0 and not job.watcher.done()
+    finally:
+        await manager.kill(job_id)
+
+
+async def test_wait_gives_way_to_a_new_message(tmp_path):
+    manager = ExecJobManager()
+    exec_tool = ExecTool(working_dir=str(tmp_path), job_manager=manager)
+    jobs = ExecJobTool(manager=manager, workspace=str(tmp_path))
+    job_id = _job_id(await exec_tool.execute(command="sleep 30", background=True))
+    queued: list[str] = []
+    token = current_pending_input_count.set(lambda: len(queued))
+    try:
+        waiting = asyncio.create_task(jobs.execute(action="wait", job_id=job_id))
+        await asyncio.sleep(0.1)
+        queued.append("stop, do this instead")
+        result = await asyncio.wait_for(waiting, 5)
+        assert "new message is queued" in result and "state: running" in result
+    finally:
+        current_pending_input_count.reset(token)
+        await manager.kill(job_id)
+
+
+async def test_runner_binds_the_queued_message_count_around_tool_calls(tmp_path):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from nanobot.agent.runner import AgentRunner, AgentRunSpec
+    from nanobot.providers.base import LLMResponse, ToolCallRequest
+
+    seen = []
+
+    class Probe(ExecJobTool):
+        async def execute(self, **_kwargs):
+            count = current_pending_input_count.get()
+            seen.append(count() if count else None)
+            return "ok"
+
+    provider = MagicMock()
+    provider.chat_with_retry = AsyncMock(side_effect=[
+        LLMResponse(content="", tool_calls=[
+            ToolCallRequest(id="1", name="exec_job", arguments={"action": "list"})]),
+        LLMResponse(content="done"),
+    ])
+    tools = ToolRegistry()
+    tools.register(Probe(manager=ExecJobManager(), workspace=str(tmp_path)))
+
+    await AgentRunner(provider).run(AgentRunSpec(
+        initial_messages=[{"role": "user", "content": "go"}], tools=tools, model="m",
+        max_iterations=3, max_tool_result_chars=1000, pending_input_count=lambda: 2,
+    ))
+
+    assert seen == [2]
+    assert current_pending_input_count.get() is None

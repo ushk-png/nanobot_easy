@@ -250,6 +250,10 @@ class AgentDefaults(Base):
         validation_alias=AliasChoices("idleCompactAfterMinutes", "sessionTtlMinutes"),
         serialization_alias="idleCompactAfterMinutes",
     )  # Auto-compact idle threshold in minutes (0 = disabled)
+    consolidation_model_override: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )  # Model for history summaries only; falls back to the chat model on the same service
     consolidation_ratio: float = Field(
         default=0.5,
         ge=0.1,
