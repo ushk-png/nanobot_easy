@@ -1822,7 +1822,8 @@ class AgentLoop:
 
         from nanobot.providers import usage_ledger
         usage = usage_ledger.request_scope(usage_ledger.purpose_for_session_key(key),
-                                           workspace=self.workspace, request_key=ctx.turn_id)
+                                           workspace=self.workspace, request_key=ctx.turn_id,
+                                           conversation_key=key)
         with self.sessions.session_scope(ctx.session), usage_ledger.bound(usage):
             return await self._run_turn_states(ctx)
 
