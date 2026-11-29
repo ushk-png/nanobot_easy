@@ -14,6 +14,7 @@ _SECRET_NAMES = {"auth.json", "oauth.json", "credentials", "credentials.json", "
 _SECRET_FIELDS = re.compile(r"token|secret|password|api.?key|^access$|^refresh$", re.I)
 _VALUES: set[str] = set()
 _MANAGED_CONFIGS: set[str] = set()
+_PROTECT_NANOBOT_CREDENTIALS = True
 _PATTERNS = (
     (re.compile(r"(?<![0-9])\d{6,}:[A-Za-z0-9_-]{20,}\b"), "[REDACTED]"),  # also inside /bot<token>/
     (re.compile(r"\b(?:sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{16,}\b"), "[REDACTED]"),
@@ -51,6 +52,12 @@ def set_managed_instance_configs(names: list[str]) -> None:
     _MANAGED_CONFIGS.update(name.lower() for name in names)
 
 
+def set_credential_protection(enabled: bool) -> None:
+    """Whether this instance's tools are kept out of nanobot's config, env and auth files."""
+    global _PROTECT_NANOBOT_CREDENTIALS
+    _PROTECT_NANOBOT_CREDENTIALS = enabled
+
+
 def _active_config_name() -> str:
     from nanobot.config.loader import get_config_path
 
@@ -59,6 +66,14 @@ def _active_config_name() -> str:
 
 def _is_nanobot_credential_path(item: Path, parts: tuple[str, ...], name: str) -> bool:
     """Config files, OAuth tokens and env files that hold this instance's API keys."""
+    if _PROTECT_NANOBOT_CREDENTIALS and _is_in_nanobot_store(item, parts):
+        return True
+    if len(parts) >= 2 and parts[-2:] == (".docker", "config.json"):
+        return True
+    return len(parts) >= 2 and parts[-2:] == ("gh", "hosts.yml")
+
+
+def _is_in_nanobot_store(item: Path, parts: tuple[str, ...]) -> bool:
     data_dir = _instance_data_dir()
     if data_dir is not None:
         try:
@@ -80,9 +95,7 @@ def _is_nanobot_credential_path(item: Path, parts: tuple[str, ...], name: str) -
         after = parts[parts.index(".nanobot") + 1:]
         if after and (after[0] == "auth" or after == ("config.json",)):
             return True
-    if len(parts) >= 2 and parts[-2:] == (".docker", "config.json"):
-        return True
-    return len(parts) >= 2 and parts[-2:] == ("gh", "hosts.yml")
+    return False
 
 
 def is_sensitive_path(path: str | Path) -> bool:

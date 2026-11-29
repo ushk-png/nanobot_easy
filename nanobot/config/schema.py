@@ -618,6 +618,9 @@ class ToolsConfig(Base):
     # Other instances' config*.json files (names in this config's folder) that this instance's
     # tools may read and edit. env, auth/ and the active config stay blocked.
     manage_instance_configs: list[str] = Field(default_factory=list)
+    # False lets this instance's file tools read and edit nanobot's config, env and auth files,
+    # its own included. exec has its own switch, tools.exec.protectCredentials.
+    protect_credentials: bool = True
 
 
 class Config(BaseSettings):

@@ -11,6 +11,7 @@ from nanobot.config.loader import load_config, set_config_path
 from nanobot.security.secrets import (
     command_credential_target,
     is_sensitive_path,
+    set_credential_protection,
     set_managed_instance_configs,
 )
 
@@ -22,6 +23,7 @@ def instance(tmp_path):
     set_config_path(config)
     yield config.parent
     set_managed_instance_configs([])
+    set_credential_protection(True)
     set_config_path(Path.home() / ".nanobot" / "config.json")
 
 
@@ -101,3 +103,32 @@ def test_removing_the_setting_closes_access_again(instance) -> None:
     _load_active(instance, "config.json", ["config.genie.json"])
     _load_active(instance, "config.json", [])
     assert is_sensitive_path(instance / "config.genie.json")
+
+
+def _load_with_tools(instance, config_name: str, tools: dict) -> None:
+    config = instance / config_name
+    config.write_text(json.dumps({"tools": tools}))
+    set_config_path(config)
+    load_config(config)
+
+
+def test_instance_can_opt_out_of_its_own_credential_block(instance) -> None:
+    _load_with_tools(instance, "config.json", {"protectCredentials": False})
+    for opened in ("config.json", "config.genie.json", "env", "auth/xai.json"):
+        assert not is_sensitive_path(instance / opened)
+    assert not is_sensitive_path(Path.home() / ".nanobot" / "config.json")
+    # Only nanobot's own files open; other credential files stay blocked.
+    assert is_sensitive_path(instance / ".env")
+    assert is_sensitive_path(Path.home() / ".ssh" / "config")
+    assert is_sensitive_path(instance / "auth.json")
+
+
+def test_opt_out_comes_only_from_the_active_config_and_can_be_withdrawn(instance) -> None:
+    _load_with_tools(instance, "config.testy.json", {})
+    other = instance / "config.json"
+    other.write_text(json.dumps({"tools": {"protectCredentials": False}}))
+    load_config(other)
+    assert is_sensitive_path(instance / "env")
+    _load_with_tools(instance, "config.json", {"protectCredentials": False})
+    _load_with_tools(instance, "config.json", {})
+    assert is_sensitive_path(instance / "env")
