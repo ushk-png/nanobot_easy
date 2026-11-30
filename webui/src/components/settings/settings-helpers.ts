@@ -61,10 +61,32 @@ export const SETTINGS_NAV_ITEMS: Array<{
   { key: "advanced", icon: ShieldCheck, fallback: "Security", tier: "advanced" },
 ];
 
-export interface ModelConfigurationDraft {
-  label: string;
-  provider: string;
-  model: string;
+/** Providers left out of the pickers unless this instance already configured one. */
+export const HIDDEN_PROVIDERS = new Set([
+  "aihubmix",
+  "ant_ling",
+  "atomic_chat",
+  "byteplus",
+  "byteplus_coding_plan",
+  "dashscope",
+  "longcat",
+  "novita",
+  "opencode", // listed as "OpenCode Zen"; opencode_zen is its older alias
+  "opencode_go",
+  "opencode_zen",
+  "ovms",
+  "qianfan",
+  "siliconflow",
+  "skywork",
+  "stepfun",
+  "volcengine",
+  "volcengine_coding_plan",
+]);
+
+export const ADD_PROVIDER_SECTION_ID = "add-model-provider";
+
+export function isListedProvider(provider: { name: string; configured?: boolean }): boolean {
+  return Boolean(provider.configured) || !HIDDEN_PROVIDERS.has(provider.name);
 }
 
 export function modelPresetValue(payload: SettingsPayload): string {

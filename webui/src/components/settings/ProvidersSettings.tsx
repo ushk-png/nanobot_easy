@@ -22,6 +22,10 @@ import { Input } from "@/components/ui/input";
 import { providerBrand } from "@/lib/provider-brand";
 import type { SettingsPayload } from "@/lib/types";
 
+import {
+  ADD_PROVIDER_SECTION_ID,
+  isListedProvider,
+} from "@/components/settings/settings-helpers";
 import { StatusPill } from "@/components/settings/settings-primitives";
 import {
   PROVIDER_ICONS,
@@ -90,7 +94,10 @@ export function ProvidersSettings({
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
   const configuredProviders = settings.providers.filter((provider) => provider.configured);
   const unconfiguredProviders = useMemo(
-    () => orderUnconfiguredProviders(settings.providers.filter((provider) => !provider.configured)),
+    () =>
+      orderUnconfiguredProviders(
+        settings.providers.filter((provider) => !provider.configured && isListedProvider(provider)),
+      ),
     [settings.providers],
   );
   const filteredConfigured = filterProviders(configuredProviders, query);
@@ -133,15 +140,17 @@ export function ProvidersSettings({
               </span>
             </span>
           </span>
-          <StatusPill tone={provider.configured ? "success" : "neutral"}>
-            {isOauthProvider
-              ? provider.configured
-                ? tx("settings.oauth.signedIn", "Signed in")
-                : tx("settings.oauth.notSignedIn", "Not signed in")
-              : provider.configured
-                ? t("settings.byok.configured")
-                : t("settings.byok.notConfigured")}
-          </StatusPill>
+          {provider.configured || isOauthProvider ? (
+            <StatusPill tone={provider.configured ? "success" : "neutral"}>
+              {isOauthProvider
+                ? provider.configured
+                  ? tx("settings.oauth.signedIn", "Signed in")
+                  : tx("settings.oauth.notSignedIn", "Not signed in")
+                : provider.configured
+                  ? t("settings.byok.configured")
+                  : t("settings.byok.notConfigured")}
+            </StatusPill>
+          ) : null}
         </button>
 
         {expanded ? (
@@ -364,13 +373,15 @@ export function ProvidersSettings({
       >
         {filteredConfigured.map(renderProviderRow)}
       </ProviderSection>
-      <ProviderSection
-        title={t("settings.byok.notConfiguredSection")}
-        count={filteredUnconfigured.length}
-        empty={tx("settings.providers.noMatches", "No providers match this search.")}
-      >
-        {filteredUnconfigured.map(renderProviderRow)}
-      </ProviderSection>
+      <div id={ADD_PROVIDER_SECTION_ID}>
+        <ProviderSection
+          title={t("settings.byok.notConfiguredSection")}
+          count={filteredUnconfigured.length}
+          empty={tx("settings.providers.noMatches", "No providers match this search.")}
+        >
+          {filteredUnconfigured.map(renderProviderRow)}
+        </ProviderSection>
+      </div>
       <ThirdPartyBrandNotice />
     </div>
   );

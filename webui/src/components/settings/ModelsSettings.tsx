@@ -1,291 +1,180 @@
-import { type Dispatch, type SetStateAction } from "react";
-import { Check, ChevronDown, Loader2, Plus } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronRight, Loader2, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { OptionCard } from "@/components/ui/option-card";
+import { fetchProviderModels } from "@/lib/api";
 import { providerDisplayLabel } from "@/lib/provider-brand";
 import { cn } from "@/lib/utils";
-import type { SettingsPayload } from "@/lib/types";
+import type { ModelRef, ProviderModelsPayload, SettingsPayload } from "@/lib/types";
 
 import {
-  defaultPreset,
-  editableDefaultProvider,
+  currentModelRef,
+  modelKey,
+  OAUTH_CATALOG_PROVIDERS,
+  recentModels,
+  sameModel,
+  savedModels,
+} from "@/components/settings/model-selection";
+import {
+  modelPresetValue,
   normalizeContextWindowTokens,
   settingsProviderConfigured,
-  type ModelConfigurationDraft,
+  settingsProviderRow,
 } from "@/components/settings/settings-helpers";
 import {
   SegmentedControl,
-  SettingsFooter,
   SettingsGroup,
   SettingsRow,
 } from "@/components/settings/settings-primitives";
 import {
-  ModelIdPicker,
-  ProviderPicker,
+  DEFERRED_MODEL_LIST_PROVIDERS,
+  DEFERRED_MODEL_LIST_QUERY_MIN_LENGTH,
   ProviderPickerIcon,
 } from "@/components/settings/settings-provider-picker";
-import type { AgentSettingsDraft } from "@/components/settings/SettingsView";
 
-const CONTEXT_WINDOW_TOKEN_OPTIONS = [65_536, 200_000, 262_144, 500_000] as const;
+const CONTEXT_WINDOW_OPTIONS = [
+  { value: "65536", label: "64K" },
+  { value: "200000", label: "200K" },
+  { value: "262144", label: "256K" },
+  { value: "500000", label: "500K" },
+];
+const MODEL_LIST_LIMIT = 80;
+const FALLBACK_EFFORTS = ["", "low", "medium", "high"];
+// Catalogs list levels in different orders; always show them from least to most effort.
+const EFFORT_ORDER = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "adaptive"];
 
-function uniqueProviders(
-  providers: SettingsPayload["providers"],
-): SettingsPayload["providers"] {
-  const seen = new Set<string>();
-  return providers.filter((provider) => {
-    if (seen.has(provider.name)) return false;
-    seen.add(provider.name);
-    return true;
-  });
+type ProviderRow = SettingsPayload["providers"][number];
+
+export interface ModelOptions {
+  contextWindowTokens?: number;
+  reasoningEffort?: string;
 }
 
-export function NewModelConfigurationDialog({
-  open,
-  draft,
-  providers,
-  saving,
-  showProviderLogos,
-  onOpenChange,
-  onChangeDraft,
-  onSave,
-}: {
-  open: boolean;
-  draft: ModelConfigurationDraft;
-  providers: Array<{ name: string; label: string }>;
-  saving: boolean;
-  showProviderLogos: boolean;
-  onOpenChange: (open: boolean) => void;
-  onChangeDraft: Dispatch<SetStateAction<ModelConfigurationDraft>>;
-  onSave: () => void;
-}) {
-  const { t } = useTranslation();
-  const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
-  const canSave = Boolean(draft.label.trim() && draft.provider.trim() && draft.model.trim());
-
+function contextWindowLabel(tokens: number): string {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[520px] rounded-[28px] border-border/55 bg-card/95 p-0 shadow-[0_28px_90px_rgba(15,23,42,0.20)] backdrop-blur-xl dark:border-white/10">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            onSave();
-          }}
-        >
-          <DialogHeader className="border-b border-border/45 px-5 py-4 text-left">
-            <DialogTitle className="text-[18px] font-semibold tracking-[-0.01em]">
-              {tx("settings.models.newConfiguration", "New model configuration")}
-            </DialogTitle>
-            <DialogDescription className="text-[12.5px] leading-5">
-              {tx("settings.models.newConfigurationHelp", "Save a provider and model as a one-click option.")}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 px-5 py-5">
-            <label className="block">
-              <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
-                {tx("settings.models.configurationName", "Configuration name")}
-              </span>
-              <Input
-                autoFocus
-                value={draft.label}
-                placeholder={tx("settings.models.configurationNamePlaceholder", "Fast writing")}
-                onChange={(event) =>
-                  onChangeDraft((prev) => ({ ...prev, label: event.target.value }))
-                }
-                className="h-10 rounded-full px-4 text-[14px]"
-              />
-            </label>
-
-            <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
-              <label className="block">
-                <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
-                  {tx("settings.rows.model", "Model")}
-                </span>
-                <Input
-                  value={draft.model}
-                  placeholder="openai/gpt-4.1"
-                  onChange={(event) =>
-                    onChangeDraft((prev) => ({ ...prev, model: event.target.value }))
-                  }
-                  className="h-10 rounded-full px-4 text-[14px]"
-                />
-              </label>
-              <div className="block">
-                <span className="mb-1.5 block text-[12px] font-medium text-muted-foreground">
-                  {tx("settings.rows.provider", "Provider")}
-                </span>
-                <ProviderPicker
-                  providers={providers}
-                  value={draft.provider}
-                  emptyLabel={tx("settings.byok.noConfiguredProviders", "No configured providers")}
-                  showProviderLogos={showProviderLogos}
-                  onChange={(provider) =>
-                    onChangeDraft((prev) => ({ ...prev, provider }))
-                  }
-                />
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter className="border-t border-border/45 px-5 py-4 sm:space-x-2">
-            <Button
-              type="button"
-              variant="ghost"
-              className="rounded-full"
-              disabled={saving}
-              onClick={() => onOpenChange(false)}
-            >
-              {tx("settings.actions.cancel", "Cancel")}
-            </Button>
-            <Button
-              type="submit"
-              variant="outline"
-              className="rounded-full"
-              disabled={!canSave || saving || providers.length === 0}
-            >
-              {saving ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />
-              ) : null}
-              {saving ? tx("settings.actions.saving", "Saving...") : tx("settings.actions.save", "Save")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    CONTEXT_WINDOW_OPTIONS.find((option) => option.value === String(tokens))?.label ??
+    `${Math.round(tokens / 1000)}K`
   );
 }
 
 export function ModelsSettings({
   token,
-  form,
-  setForm,
   settings,
-  dirty,
   saving,
   showBrandLogos,
   providerSaving,
   onProviderOAuthLogin,
-  onSave,
-  onCreateConfiguration,
+  onSelectModel,
+  onSaveModelOptions,
+  onDeleteModel,
+  onAddProvider,
 }: {
   token: string;
-  form: AgentSettingsDraft;
-  setForm: Dispatch<SetStateAction<AgentSettingsDraft>>;
   settings: SettingsPayload;
-  dirty: boolean;
   saving: boolean;
   showBrandLogos: boolean;
   providerSaving: string | null;
   onProviderOAuthLogin: (provider: string) => void;
-  onSave: () => void;
-  onCreateConfiguration: () => void;
+  onSelectModel: (ref: ModelRef) => Promise<boolean>;
+  onSaveModelOptions: (options: ModelOptions) => void;
+  onDeleteModel: (name: string) => void;
+  onAddProvider: () => void;
 }) {
   const { t } = useTranslation();
-  const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
-  const configuredProviders = settings.providers.filter((provider) => provider.configured);
-  const showAutoProvider = defaultPreset(settings)?.provider === "auto" || form.provider === "auto";
-  const selectableProviders = uniqueProviders(configuredProviders);
-  const providerOptions = showAutoProvider
-    ? [{ name: "auto", label: tx("settings.values.auto", "Auto") }, ...selectableProviders]
-    : selectableProviders;
-  const providerValue = providerOptions.some((provider) => provider.name === form.provider)
-    ? form.provider
-    : "";
-  const selectedPreset =
-    settings.model_presets.find((preset) => preset.name === form.modelPreset) ?? null;
-  const selectedProvider = settings.providers.find((provider) => provider.name === form.provider);
-  const selectedProviderNeedsSignIn =
-    selectedProvider?.auth_type === "oauth" && !selectedProvider.configured;
-  const selectedProviderSigningIn = providerSaving === selectedProvider?.name;
-  const selectedProviderConfigured = settingsProviderConfigured(settings, form.provider);
-  const modelFieldsMissing =
-    !form.model.trim() ||
-    !form.provider.trim() ||
-    Boolean(selectedPreset && !selectedPreset.is_default && !form.presetLabel.trim());
+  const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
+    t(key, { defaultValue: fallback, ...(values ?? {}) });
+
+  const current = currentModelRef(settings);
+  const currentProvider = settingsProviderRow(settings, current.provider);
+  const currentReady = settingsProviderConfigured(settings, current.provider);
+  const needsSignIn = currentProvider?.auth_type === "oauth" && !currentProvider.configured;
+  const signingIn = providerSaving !== null && providerSaving === currentProvider?.name;
+  const contextTokens = normalizeContextWindowTokens(settings.agent.context_window_tokens);
+  const recent = recentModels(settings);
+  const selectableProviders = settings.providers.filter(
+    (provider, index, all) =>
+      provider.configured &&
+      provider.model_selectable !== false &&
+      all.findIndex((other) => other.name === provider.name) === index,
+  );
+
+  const [selected, setSelected] = useState<ModelRef | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [applied, setApplied] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  const pick = (ref: ModelRef) => {
+    setSelected(ref);
+    setApplied(false);
+  };
+
+  const apply = async () => {
+    if (!selected) return;
+    if (await onSelectModel(selected)) {
+      setSelected(null);
+      setApplied(true);
+    }
+  };
+
+  const providerLabel = (provider: string) => providerDisplayLabel(settings.providers, provider);
+  const unavailableReason = (provider: string) => {
+    if (settingsProviderRow(settings, provider)?.configured) return null;
+    return settingsProviderRow(settings, provider)?.auth_type === "oauth"
+      ? tx("settings.models.signInNeeded", "Sign in required")
+      : tx("settings.models.setupNeeded", "Setup required");
+  };
+  const modelOption = (ref: ModelRef, detail?: string) => {
+    const reason = unavailableReason(ref.provider);
+    const inUse = sameModel(ref, current);
+    return (
+      <ModelOption
+        key={`${ref.provider}:${ref.model}`}
+        label={ref.model}
+        detail={reason ?? (inUse ? tx("settings.models.inUseBadge", "In use") : detail)}
+        checked={sameModel(ref, selected)}
+        disabled={inUse || Boolean(reason)}
+        onSelect={() => pick(ref)}
+      />
+    );
+  };
+
   return (
     <div className="space-y-7">
-      <section>
+      <section aria-label={tx("settings.models.inUse", "In use now")} className="space-y-2">
+        <SectionTitle>{tx("settings.models.inUse", "In use now")}</SectionTitle>
         <SettingsGroup>
-          <SettingsRow
-            title={tx("settings.rows.currentModel", "Current configuration")}
-            description={tx("settings.help.currentModel", "Used for new replies.")}
-          >
-            <ModelPresetPicker
-              presets={settings.model_presets}
-              value={form.modelPreset}
-              settings={settings}
-              draftModel={form.model}
-              draftProvider={form.provider}
-              providerConfigured={selectedProviderConfigured}
-              showProviderLogos={showBrandLogos}
-              onChange={(modelPreset) => {
-                const nextPreset = settings.model_presets.find((preset) => preset.name === modelPreset);
-                setForm((prev) => ({
-                  ...prev,
-                  modelPreset,
-                  model: nextPreset?.model ?? prev.model,
-                  provider: nextPreset?.is_default
-                    ? editableDefaultProvider(settings)
-                    : nextPreset?.provider ?? prev.provider,
-                  presetLabel: nextPreset?.label ?? modelPreset,
-                  contextWindowTokens: normalizeContextWindowTokens(
-                    nextPreset?.context_window_tokens ?? prev.contextWindowTokens,
-                  ),
-                }));
-              }}
-              onCreateConfiguration={onCreateConfiguration}
+          <div className="flex items-center gap-3 px-4 py-3.5">
+            <ProviderPickerIcon
+              provider={current.provider}
+              showBrandLogos={showBrandLogos}
+              unconfigured={!currentReady}
             />
-          </SettingsRow>
-          {selectedPreset && !selectedPreset.is_default ? (
-            <SettingsRow
-              title={tx("settings.models.configurationName", "Configuration name")}
-              description={tx("settings.models.configurationNameHelp", "Rename this saved model configuration.")}
-            >
-              <Input
-                value={form.presetLabel}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, presetLabel: event.target.value }))
-                }
-                className="h-8 w-[min(280px,70vw)] rounded-full text-[13px]"
-              />
-            </SettingsRow>
-          ) : null}
-          <SettingsRow
-            title={t("settings.rows.provider")}
-            description={t("settings.help.provider")}
-          >
-            <ProviderPicker
-              providers={providerOptions}
-              value={providerValue}
-              emptyLabel={t("settings.byok.noConfiguredProviders")}
-              showProviderLogos={showBrandLogos}
-              onChange={(provider) =>
-                setForm((prev) => ({
-                  ...prev,
-                  provider,
-                  model: provider === prev.provider ? prev.model : "",
-                }))
-              }
-            />
-          </SettingsRow>
-          {selectedProviderNeedsSignIn ? (
+            <div className="min-w-0 leading-tight">
+              <p className="truncate text-[14px] font-semibold text-foreground">
+                {current.model || tx("settings.values.notConfigured", "Not configured")}
+              </p>
+              <p className="mt-1 text-[12px] text-muted-foreground">
+                {providerLabel(current.provider)}
+                {" · "}
+                {!currentReady
+                  ? tx("settings.values.notConfigured", "Not configured")
+                  : currentProvider?.auth_type === "oauth"
+                    ? tx("settings.oauth.signedIn", "Signed in")
+                    : tx("settings.values.configured", "Configured")}
+              </p>
+              <p className="mt-0.5 text-[12px] text-muted-foreground">
+                {tx("settings.rows.contextWindow", "Context window")}{" "}
+                {contextWindowLabel(contextTokens)}
+                {" · "}
+                {tx("settings.models.reasoningEffort", "Reasoning effort")}{" "}
+                {settings.agent.reasoning_effort ||
+                  tx("settings.models.reasoningDefault", "default")}
+              </p>
+            </div>
+          </div>
+          {needsSignIn ? (
             <SettingsRow
               title={tx("settings.oauth.signInRequired", "Sign in required")}
               description={tx(
@@ -296,262 +185,451 @@ export function ModelsSettings({
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => selectedProvider && onProviderOAuthLogin(selectedProvider.name)}
-                disabled={!selectedProvider?.oauth_login_supported || selectedProviderSigningIn}
                 className="rounded-full"
+                onClick={() => currentProvider && onProviderOAuthLogin(currentProvider.name)}
+                disabled={!currentProvider?.oauth_login_supported || signingIn}
               >
-                {selectedProviderSigningIn ? (
+                {signingIn ? (
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />
                 ) : null}
-                {selectedProviderSigningIn
+                {signingIn
                   ? tx("settings.oauth.signingIn", "Signing in...")
                   : tx("settings.oauth.signIn", "Sign in")}
               </Button>
             </SettingsRow>
           ) : null}
-          {selectedProviderSigningIn ? (
-            <p className="px-3 pb-1 text-[12px] leading-5 text-muted-foreground">
-              {tx(
-                "settings.oauth.signInWaiting",
-                "A sign-in window has opened. This will continue automatically once you finish signing in.",
-              )}
-            </p>
-          ) : null}
-          <SettingsRow
-            title={t("settings.rows.model")}
-            description={t("settings.help.model")}
-          >
-            <ModelIdPicker
-              token={token}
-              settings={settings}
-              provider={form.provider}
-              value={form.model}
-              showProviderLogos={showBrandLogos}
-              onChange={(model) => setForm((prev) => ({ ...prev, model }))}
-            />
-          </SettingsRow>
-          <SettingsRow
-            title={tx("settings.rows.contextWindow", "Context window")}
-            description={tx(
-              "settings.help.contextWindow",
-              "Choose the default context budget for this model configuration.",
-            )}
-          >
-            <SegmentedControl
-              value={String(form.contextWindowTokens)}
-              options={CONTEXT_WINDOW_TOKEN_OPTIONS.map((tokens) => ({
-                value: String(tokens),
-                label:
-                  tokens === 500_000
-                    ? "500K"
-                    : tokens === 262_144
-                      ? "256K"
-                      : tokens === 200_000
-                        ? "200K"
-                        : "64K",
-              }))}
-              onChange={(value) =>
-                setForm((prev) => ({
-                  ...prev,
-                  contextWindowTokens: normalizeContextWindowTokens(Number(value)),
-                }))
-              }
-            />
-          </SettingsRow>
-          <SettingsFooter
-            dirty={dirty}
-            saving={saving}
-            saved={false}
-            disabled={selectedProviderNeedsSignIn || modelFieldsMissing}
-            message={
-              selectedProviderNeedsSignIn
-                ? tx("settings.oauth.signInBeforeSaving", "Sign in before saving this OAuth provider as the active model provider.")
-                : undefined
-            }
-            onSave={onSave}
-          />
         </SettingsGroup>
+        <p className="px-1 text-[11.5px] leading-5 text-muted-foreground">
+          {tx(
+            "settings.models.inUseHelp",
+            "The saved default for new replies. A temporary /model switch in chat is not shown here.",
+          )}
+        </p>
+      </section>
+
+      <section aria-label={tx("settings.models.change", "Change model")} className="space-y-2">
+        <SectionTitle>{tx("settings.models.change", "Change model")}</SectionTitle>
+        <SettingsGroup>
+          {recent.length ? (
+            <div role="radiogroup" aria-label={tx("settings.models.recent", "Recently used")}>
+              <GroupLabel>{tx("settings.models.recent", "Recently used")}</GroupLabel>
+              {recent.map((ref) => modelOption(ref, providerLabel(ref.provider)))}
+            </div>
+          ) : null}
+
+          <div>
+            <GroupLabel>{tx("settings.models.others", "Choose another model")}</GroupLabel>
+            {selectableProviders.length ? null : (
+              <p className="px-4 pb-2 text-[12px] text-muted-foreground">
+                {tx("settings.byok.noConfiguredProviders", "No configured providers")}
+              </p>
+            )}
+            {selectableProviders.map((provider) => {
+              const open = expanded === provider.name;
+              const Chevron = open ? ChevronDown : ChevronRight;
+              return (
+                <div key={provider.name}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => setExpanded(open ? null : provider.name)}
+                    className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] hover:bg-accent/55"
+                  >
+                    <Chevron className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <ProviderPickerIcon provider={provider.name} showBrandLogos={showBrandLogos} />
+                    <span className="min-w-0 flex-1 truncate font-medium">{provider.label}</span>
+                    <span className="text-[11.5px] text-muted-foreground">
+                      {provider.auth_type === "oauth"
+                        ? tx("settings.oauth.signedIn", "Signed in")
+                        : tx("settings.values.configured", "Configured")}
+                    </span>
+                  </button>
+                  {open ? (
+                    <ProviderModelList
+                      token={token}
+                      settings={settings}
+                      provider={provider}
+                      renderOption={modelOption}
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={onAddProvider}
+              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] font-medium hover:bg-accent/55"
+            >
+              <Plus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+              {tx("settings.byok.notConfiguredSection", "Add model provider")}
+            </button>
+          </div>
+
+          <div className="flex min-h-[58px] flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <p role="status" className="min-w-0 break-all text-[12.5px] text-muted-foreground">
+              {selected
+                ? tx("settings.models.selected", "Selected: {{model}} · {{provider}}", {
+                    model: selected.model,
+                    provider: providerLabel(selected.provider),
+                  })
+                : applied
+                  ? tx("settings.models.applied", "Changed. It applies from the next message.")
+                  : tx("settings.models.pickHint", "Pick a model to change to.")}
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              className="rounded-full"
+              disabled={!selected || saving}
+              onClick={() => void apply()}
+            >
+              {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+              {tx("settings.models.apply", "Use this model")}
+            </Button>
+          </div>
+        </SettingsGroup>
+      </section>
+
+      <section className="space-y-2">
+        <button
+          type="button"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((value) => !value)}
+          className="flex items-center gap-1.5 px-1 text-[13px] font-semibold text-foreground/85"
+        >
+          {advancedOpen ? (
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+          )}
+          {tx("settings.models.advanced", "Advanced")}
+        </button>
+        {advancedOpen ? (
+          <AdvancedModelSettings
+            token={token}
+            settings={settings}
+            saving={saving}
+            onSave={onSaveModelOptions}
+            onDelete={onDeleteModel}
+          />
+        ) : null}
       </section>
     </div>
   );
 }
 
-
-function modelPresetProviderKey(
-  preset: SettingsPayload["model_presets"][number],
-  settings: SettingsPayload,
-  options: { draftProvider?: string } = {},
-): string {
-  const provider = options.draftProvider ?? preset.provider;
-  if (provider === "auto") {
-    return settings.agent.resolved_provider || settings.agent.provider || preset.provider;
-  }
-  return provider;
-}
-
-export function ModelPresetPicker({
-  presets,
-  value,
+function AdvancedModelSettings({
+  token,
   settings,
-  draftModel,
-  draftProvider,
-  providerConfigured,
-  showProviderLogos,
-  onChange,
-  onCreateConfiguration,
+  saving,
+  onSave,
+  onDelete,
 }: {
-  presets: SettingsPayload["model_presets"];
-  value: string;
+  token: string;
   settings: SettingsPayload;
-  draftModel: string;
-  draftProvider: string;
-  providerConfigured: boolean;
-  showProviderLogos: boolean;
-  onChange: (preset: string) => void;
-  onCreateConfiguration: () => void;
+  saving: boolean;
+  onSave: (options: ModelOptions) => void;
+  onDelete: (name: string) => void;
 }) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
-  const selectedPreset = presets.find((preset) => preset.name === value) ?? presets[0] ?? null;
+  const current = currentModelRef(settings);
+  const activeName = modelPresetValue(settings);
+  const contextTokens = normalizeContextWindowTokens(settings.agent.context_window_tokens);
+  const effort = settings.agent.reasoning_effort ?? "";
+  const [contextDraft, setContextDraft] = useState(contextTokens);
+  const [effortDraft, setEffortDraft] = useState(effort);
+  const [catalogEfforts, setCatalogEfforts] = useState<string[] | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+
+  useEffect(() => {
+    setContextDraft(contextTokens);
+    setEffortDraft(effort);
+  }, [contextTokens, effort, current.model]);
+
+  const providerReady = settingsProviderRow(settings, current.provider)?.configured;
+  useEffect(() => {
+    setCatalogEfforts(null);
+    if (!providerReady || !OAUTH_CATALOG_PROVIDERS.has(current.provider)) return;
+    let cancelled = false;
+    const wanted = modelKey(current.provider, current.model);
+    fetchProviderModels(token, current.provider)
+      .then((payload) => {
+        const found = payload.models.find(
+          (model) => modelKey(current.provider, model.id) === wanted,
+        );
+        if (!cancelled) setCatalogEfforts(found?.reasoning_efforts ?? null);
+      })
+      // The generic choices below stay usable without the catalog.
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [current.model, current.provider, providerReady, token]);
+
+  const known = catalogEfforts
+    ? ["", ...catalogEfforts]
+    : (settings.model_presets.find((preset) => preset.name === activeName)
+        ?.reasoning_effort_values ?? FALLBACK_EFFORTS);
+  const efforts = (known.includes(effort) ? [...known] : [...known, effort]).sort(
+    (left, right) => EFFORT_ORDER.indexOf(left) - EFFORT_ORDER.indexOf(right),
+  );
+  const options: ModelOptions = {
+    ...(contextDraft !== contextTokens ? { contextWindowTokens: contextDraft } : {}),
+    ...(effortDraft !== effort ? { reasoningEffort: effortDraft } : {}),
+  };
+  const saved = settings.model_presets.filter((preset) => !preset.is_default);
 
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild disabled={!presets.length}>
-        <Button
-          type="button"
-          variant="outline"
-          aria-label={tx("settings.rows.currentModel", "Current configuration")}
-          disabled={!presets.length}
-          className={cn(
-            "h-12 w-[min(430px,72vw)] justify-between rounded-full border-input bg-background px-3.5 text-[13px] font-normal shadow-none",
-            "hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring",
+    <>
+      <SettingsGroup>
+        <SettingsRow
+          title={tx("settings.rows.contextWindow", "Context window")}
+          description={tx(
+            "settings.help.contextWindow",
+            "Choose the default context budget for this model configuration.",
           )}
         >
-          {selectedPreset ? (
-            <ModelPresetOptionContent
-              preset={selectedPreset}
-              settings={settings}
-              draftModel={draftModel}
-              draftProvider={draftProvider}
-              forceUnconfigured={selectedPreset?.is_default ? !providerConfigured : undefined}
-              showProviderLogos={showProviderLogos}
-              compact
-            />
-          ) : (
-            <span className="truncate text-muted-foreground">
-              {tx("settings.models.selectModel", "Select model")}
-            </span>
+          <SegmentedControl
+            value={String(contextDraft)}
+            options={CONTEXT_WINDOW_OPTIONS}
+            onChange={(value) => setContextDraft(Number(value))}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={tx("settings.models.reasoningEffort", "Reasoning effort")}
+          description={tx(
+            "settings.models.reasoningHelp",
+            "How long the model in use thinks before answering.",
           )}
-          <ChevronDown className="ml-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="max-h-[20rem] w-[430px] max-w-[calc(100vw-2rem)] overflow-y-auto scrollbar-thin scrollbar-track-transparent"
-      >
-        {presets.map((preset) => {
-          const selected = preset.name === value;
-          return (
-            <OptionCard
-              key={preset.name}
-              asChild
-              selected={selected}
-              className="cursor-default items-center justify-between gap-3 px-2.5 py-2 text-[13px] focus:bg-accent focus:text-foreground"
-            >
-              <DropdownMenuItem onSelect={() => onChange(preset.name)}>
-                <ModelPresetOptionContent
-                  preset={preset}
-                  settings={settings}
-                  draftModel={draftModel}
-                  draftProvider={draftProvider}
-                  showProviderLogos={showProviderLogos}
-                />
-                {selected ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
-              </DropdownMenuItem>
-            </OptionCard>
-          );
-        })}
-        <div className="mt-1 border-t border-border/55 pt-1">
-          <DropdownMenuItem
-            onSelect={() => {
-              window.setTimeout(onCreateConfiguration, 0);
-            }}
-            className={cn(
-              "flex cursor-default items-center gap-2 rounded-[12px] px-2.5 py-2 text-[13px] font-medium",
-              "text-foreground focus:bg-muted/85 focus:text-foreground",
-            )}
+        >
+          <SegmentedControl
+            value={effortDraft}
+            options={efforts.map((value) => ({
+              value,
+              label: value || tx("settings.models.reasoningDefault", "default"),
+            }))}
+            onChange={setEffortDraft}
+          />
+        </SettingsRow>
+        <div className="flex justify-end px-4 py-3">
+          <Button
+            size="sm"
+            variant="outline"
+            className="rounded-full"
+            disabled={saving || Object.keys(options).length === 0}
+            onClick={() => onSave(options)}
           >
-            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-              <Plus className="h-3.5 w-3.5" aria-hidden />
-            </span>
-            <span>{tx("settings.models.addConfiguration", "Add configuration")}</span>
-          </DropdownMenuItem>
+            {tx("settings.actions.save", "Save")}
+          </Button>
         </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </SettingsGroup>
+
+      {saved.length ? (
+        <SettingsGroup>
+          <GroupLabel>{tx("settings.models.savedModels", "Saved models")}</GroupLabel>
+          <ul aria-label={tx("settings.models.savedModels", "Saved models")}>
+            {saved.map((preset) => (
+              <li key={preset.name} className="flex items-center gap-3 px-4 py-2 text-[13px]">
+                <span className="min-w-0 flex-1">
+                  <span className="block break-all">{preset.label}</span>
+                  <span className="block break-all text-[11.5px] text-muted-foreground">
+                    {providerDisplayLabel(settings.providers, preset.provider)} · {preset.model}
+                  </span>
+                </span>
+                {preset.name === activeName ? (
+                  <span className="text-[11.5px] text-muted-foreground">
+                    {tx("settings.models.inUseBadge", "In use")}
+                  </span>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={cn("rounded-full", confirming === preset.name && "text-destructive")}
+                    disabled={saving}
+                    aria-label={`${
+                      confirming === preset.name
+                        ? tx("settings.models.confirmDelete", "Confirm delete")
+                        : tx("settings.models.delete", "Delete")
+                    }: ${preset.label}`}
+                    onClick={() => {
+                      if (confirming !== preset.name) {
+                        setConfirming(preset.name);
+                        return;
+                      }
+                      setConfirming(null);
+                      onDelete(preset.name);
+                    }}
+                  >
+                    {confirming === preset.name
+                      ? tx("settings.models.confirmDelete", "Confirm delete")
+                      : tx("settings.models.delete", "Delete")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </SettingsGroup>
+      ) : null}
+    </>
   );
 }
 
-export function ModelPresetOptionContent({
-  preset,
-  settings,
-  draftModel,
-  draftProvider,
-  forceUnconfigured,
-  showProviderLogos,
-  compact = false,
+function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <h2 className="px-1 text-[13px] font-semibold tracking-[-0.01em] text-foreground/85">
+      {children}
+    </h2>
+  );
+}
+
+function GroupLabel({ children }: { children: ReactNode }) {
+  return (
+    <p className="px-4 pb-1 pt-3 text-[11.5px] font-medium text-muted-foreground">{children}</p>
+  );
+}
+
+function ModelOption({
+  label,
+  detail,
+  checked,
+  disabled,
+  onSelect,
 }: {
-  preset: SettingsPayload["model_presets"][number];
+  label: string;
+  detail?: string;
+  checked: boolean;
+  disabled: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={onSelect}
+      className={cn(
+        "flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px]",
+        checked ? "bg-muted/80" : "hover:bg-accent/55",
+        disabled && "cursor-default text-muted-foreground hover:bg-transparent",
+      )}
+    >
+      <span
+        className={cn(
+          "grid h-4 w-4 shrink-0 place-items-center rounded-full border",
+          checked ? "border-foreground" : "border-border",
+        )}
+        aria-hidden
+      >
+        {checked ? <Check className="h-2.5 w-2.5" /> : null}
+      </span>
+      <span className="min-w-0 flex-1 break-all">{label}</span>
+      {detail ? (
+        <span className="shrink-0 text-[11.5px] text-muted-foreground">{detail}</span>
+      ) : null}
+    </button>
+  );
+}
+
+/** Saved models of one provider, its fetched catalog when available, and a typed ID. */
+function ProviderModelList({
+  token,
+  settings,
+  provider,
+  renderOption,
+}: {
+  token: string;
   settings: SettingsPayload;
-  draftModel: string;
-  draftProvider: string;
-  forceUnconfigured?: boolean;
-  showProviderLogos: boolean;
-  compact?: boolean;
+  provider: ProviderRow;
+  renderOption: (ref: ModelRef) => ReactNode;
 }) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
-  const provider = modelPresetProviderKey(preset, settings, {
-    draftProvider: preset.is_default ? draftProvider : undefined,
-  });
-  const model = preset.is_default ? draftModel : preset.model;
-  const providerName = providerDisplayLabel(settings.providers, provider);
-  const providerConfigured =
-    forceUnconfigured === undefined
-      ? settingsProviderConfigured(settings, provider)
-      : !forceUnconfigured;
-  const title = providerConfigured ? model || preset.label : tx("settings.values.notConfigured", "Not configured");
-  const caption = providerConfigured
-    ? `${providerName}${preset.label ? ` · ${preset.label}` : ""}`
-    : providerName || model || preset.label
-      ? [providerName, model || preset.label].filter(Boolean).join(" · ")
-      : tx("settings.byok.noConfiguredProviders", "No configured providers");
+  const [query, setQuery] = useState("");
+  const [payload, setPayload] = useState<ProviderModelsPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const normalized = query.trim().toLowerCase();
+  const canFetch = provider.auth_type !== "oauth" || OAUTH_CATALOG_PROVIDERS.has(provider.name);
+  const deferred = DEFERRED_MODEL_LIST_PROVIDERS.has(provider.name);
+  const shouldFetch =
+    canFetch && (!deferred || normalized.length >= DEFERRED_MODEL_LIST_QUERY_MIN_LENGTH);
+
+  useEffect(() => {
+    if (!shouldFetch) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    fetchProviderModels(token, provider.name)
+      .then((next) => {
+        if (!cancelled) setPayload(next);
+      })
+      .catch((err) => {
+        if (!cancelled) setError((err as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [provider.name, shouldFetch, token]);
+
+  // The model in use is listed even when no saved configuration names this provider.
+  const saved = [currentModelRef(settings), ...savedModels(settings)]
+    .filter((ref) => ref.provider === provider.name && ref.model)
+    .map((ref) => ref.model);
+  // A gateway-sized catalog is only worth showing once the user searches it.
+  const fetched =
+    payload?.status === "available" && (payload.catalog_kind !== "catalog" || normalized)
+      ? payload.models.map((model) => model.id)
+      : [];
+  // Saved IDs come first, so a fetched model already saved under another prefix is dropped.
+  const byKey = new Map<string, string>();
+  for (const id of [...saved, ...fetched]) {
+    const key = modelKey(provider.name, id);
+    if (!byKey.has(key)) byKey.set(key, id);
+  }
+  const ids = [...byKey.values()];
+  const visible = ids
+    .filter((id) => !normalized || id.toLowerCase().includes(normalized))
+    .slice(0, MODEL_LIST_LIMIT);
+  const typed = query.trim();
+
+  let note: string | null = null;
+  if (!canFetch) {
+    note = tx(
+      "settings.models.savedOnly",
+      "Saved models are listed. Type a model ID to use another one.",
+    );
+  } else if (loading) {
+    note = tx("settings.models.loadingModels", "Loading models...");
+  } else if (error || (payload && payload.status !== "available")) {
+    note =
+      payload?.message || error || tx("settings.models.loadFailed", "Model list unavailable.");
+  } else if ((deferred && !shouldFetch) || (payload?.catalog_kind === "catalog" && !normalized)) {
+    note = tx("settings.models.searchCatalog", "Search provider catalog to choose a model.");
+  }
+
   return (
-    <span className="flex min-w-0 items-center gap-2.5">
-      <ProviderPickerIcon
-        provider={provider}
-        showBrandLogos={showProviderLogos}
-        unconfigured={!providerConfigured}
-      />
-      <span className="min-w-0 text-left leading-tight">
-        <span
-          className={cn(
-            "block truncate font-medium",
-            providerConfigured ? "text-foreground" : "text-amber-800 dark:text-amber-200",
-          )}
-        >
-          {title}
-        </span>
-        <span
-          className={cn(
-            "mt-0.5 block truncate text-muted-foreground",
-            compact ? "text-[11.5px]" : "text-[12px]",
-          )}
-        >
-          {caption}
-        </span>
-      </span>
-    </span>
+    <div className="pb-2 pl-6">
+      <div role="radiogroup" aria-label={provider.label} className="max-h-[16rem] overflow-y-auto">
+        {visible.map((id) => renderOption({ provider: provider.name, model: id }))}
+        {typed && !byKey.has(modelKey(provider.name, typed))
+          ? renderOption({ provider: provider.name, model: typed })
+          : null}
+      </div>
+      {note ? <p className="px-4 py-1 text-[11.5px] text-muted-foreground">{note}</p> : null}
+      <div className="px-4 pt-1">
+        <Input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={tx("settings.models.searchModels", "Search or type model ID")}
+          className="h-8 rounded-full text-[12px]"
+        />
+      </div>
+    </div>
   );
 }
-

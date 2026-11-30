@@ -560,8 +560,9 @@ describe("App layout", () => {
     expect(screen.getByRole("button", { name: /^LM Studio$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^vLLM$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^SGLang$/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^OpenVINO Model Server$/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Atomic Chat$/ })).toBeInTheDocument();
+    // Hidden unless already configured.
+    expect(screen.queryByRole("button", { name: /^OpenVINO Model Server$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Atomic Chat$/ })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^LM Studio$/ }));
     expect(screen.getByLabelText("서버 주소")).toHaveValue("http://localhost:1234/v1");
@@ -2217,50 +2218,20 @@ describe("App layout", () => {
     expect(screen.getByRole("switch", { name: "Brand logos" })).toBeInTheDocument();
     fireEvent.click(within(settingsNav).getByRole("button", { name: "Models" }));
     expect(screen.getAllByText("AI").length).toBeGreaterThan(0);
-    expect(screen.getByText("Current configuration")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "In use now" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Change model" })).toBeInTheDocument();
     expect(screen.queryByText("Presets")).not.toBeInTheDocument();
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Current configuration" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Add configuration" }));
-    const modelDialog = await screen.findByRole("dialog", { name: "New model configuration" });
-    expect(within(modelDialog).getByText("Save a provider and model as a one-click option.")).toBeInTheDocument();
-    fireEvent.change(within(modelDialog).getByPlaceholderText("Fast writing"), {
-      target: { value: "Fast writing" },
-    });
-    fireEvent.change(within(modelDialog).getByPlaceholderText("openai/gpt-4.1"), {
-      target: { value: "openai/gpt-4.1-mini" },
-    });
-    expect(within(modelDialog).getByRole("button", { name: /OpenAI/ })).toBeInTheDocument();
-    expect(within(modelDialog).getByRole("button", { name: "Save" })).toBeEnabled();
-    fireEvent.click(within(modelDialog).getByRole("button", { name: "Cancel" }));
-    // Regex match, not settingsNav-scoped: the "Automations" nav button (now
-    // visible by default) also matches /Auto/, so pick the one outside the
-    // sidebar explicitly instead of relying on there being only one match.
-    const autoProviderButton = screen
-      .getAllByRole("button", { name: /Auto/ })
-      .find((element) => !settingsNav.contains(element));
-    expect(autoProviderButton).toBeTruthy();
-    fireEvent.pointerDown(autoProviderButton!);
+    expect(screen.queryByText("Configuration name")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use this model" })).toBeDisabled();
     expect(screen.queryAllByTestId("provider-picker-logo-openai")).toHaveLength(0);
-    fireEvent.click(screen.getByRole("menuitem", { name: /Auto/ }));
-    const openModelPicker = () => {
-      const modelButtons = screen.getAllByRole("button", { name: /openai\/gpt-4o/ });
-      fireEvent.pointerDown(modelButtons[modelButtons.length - 1]);
-    };
-    openModelPicker();
-    await screen.findByText("openai/gpt-4o-mini");
-    fireEvent.click(screen.getAllByText("openai/gpt-4o-mini")[0]);
-    expect(screen.getByText("Unsaved changes.").parentElement?.className).toContain(
-      "text-blue-600",
-    );
-    const updatedModelButtons = screen.getAllByRole("button", { name: /openai\/gpt-4o-mini/ });
-    fireEvent.pointerDown(updatedModelButtons[updatedModelButtons.length - 1]);
-    await screen.findByText("openai/gpt-4o");
-    fireEvent.click(screen.getAllByText("openai/gpt-4o")[0]);
     expect(screen.getByText("OpenRouter")).toBeInTheDocument();
-    expect(screen.getByText("Ant Ling")).toBeInTheDocument();
+    expect(screen.queryByText("Ant Ling")).not.toBeInTheDocument();
+    expect(screen.queryByText("Atomic Chat")).not.toBeInTheDocument();
+    expect(screen.queryByText("SiliconFlow")).not.toBeInTheDocument();
     expect(screen.queryByTestId("provider-logo-openai")).not.toBeInTheDocument();
     expect(screen.getByText(/Product names, logos, and brands/)).toBeInTheDocument();
-    expect(screen.getAllByText("Not configured").length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "Add model provider" })).toBeInTheDocument();
+    expect(screen.queryByText("Not configured")).not.toBeInTheDocument();
     const clickProviderRow = (label: string) => {
       const providerLabel = screen
         .getAllByText(label)
@@ -2277,10 +2248,9 @@ describe("App layout", () => {
     clickProviderRow("OpenAI");
     expect(screen.getByText("open••••-key")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("unsaved-openai-key")).not.toBeInTheDocument();
-    clickProviderRow("Ant Ling");
-    expect(screen.getByDisplayValue("https://api.ant-ling.com/v1")).toBeInTheDocument();
-    clickProviderRow("Atomic Chat");
-    expect(screen.getByDisplayValue("http://localhost:1337/v1")).toBeInTheDocument();
+    clickProviderRow("OpenRouter");
+    expect(screen.getByDisplayValue("https://openrouter.ai/api/v1")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Enter API key"), { target: { value: "sk-test" } });
     expect(screen.getByRole("button", { name: "Save provider" })).toBeEnabled();
 
     fireEvent.click(within(settingsNav).getByRole("button", { name: "Image" }));

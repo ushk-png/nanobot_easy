@@ -10,11 +10,14 @@ import pytest
 from nanobot.config.loader import load_config, save_config
 from nanobot.config.schema import Config, ModelPresetConfig
 from nanobot.providers.registry import find_by_name
+from nanobot.skill_store import SkillStore
+from nanobot.webui.oauth_model_catalog import fetch_oauth_models
 from nanobot.webui.settings_api import (
     WebUISettingsError,
     _model_catalog_kind,
     _oauth_provider_status,
     create_model_configuration,
+    delete_model_configuration,
     login_oauth_provider,
     provider_models_payload,
     settings_payload,
@@ -1360,3 +1363,140 @@ def test_editing_an_agent_keeps_its_advanced_settings(tmp_path, monkeypatch: pyt
     assert profile.skills == ["research"]
     assert profile.when_not_to_use == ["never for chat"]
     assert (profile.model, profile.max_iterations, profile.temperature, profile.can_spawn) == ("fast", 7, 0.3, True)
+
+
+def test_recent_models_follow_saved_default_switches(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "config.testy.json"
+    config = Config.model_validate({"providers": {"openai": {"apiKey": "sk-test"}}})
+    for name in ("a", "b", "c", "d", "e"):
+        config.model_presets[name] = ModelPresetConfig(model=f"model-{name}", provider="openai")
+    config.agents.defaults.model_preset = "a"
+    save_config(config, config_path)
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", config_path)
+
+    def recent() -> list[str]:
+        return [row["model"] for row in settings_payload()["recent_models"]]
+
+    # Without history, saved configurations other than the current one fill the list.
+    assert recent() == ["model-b", "model-c", "model-d"]
+
+    update_agent_settings({"model_preset": ["d"]})
+    update_agent_settings({"model_preset": ["e"]})
+
+    assert recent() == ["model-d", "model-a", "model-b"]
+    # Instances sharing a config folder keep separate lists.
+    assert (tmp_path / "webui" / "recent-models.testy.json").is_file()
+    assert not (tmp_path / "webui" / "recent-models.json").exists()
+
+    # Saving something unrelated to the model leaves the list alone.
+    update_agent_settings({"bot_icon": ["x"]})
+    assert recent() == ["model-d", "model-a", "model-b"]
+
+
+def _preset_config(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config_path = tmp_path / "config.json"
+    config = Config.model_validate({"providers": {"openai": {"apiKey": "sk-test"}}})
+    config.agents.defaults.workspace = str(tmp_path / "ws")
+    for name in ("used", "spare", "relayed", "fallback"):
+        config.model_presets[name] = ModelPresetConfig(model=f"model-{name}", provider="openai")
+    config.agents.defaults.model_preset = "used"
+    config.agents.defaults.fallback_models = ["fallback"]
+    save_config(config, config_path)
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", config_path)
+
+
+def test_delete_model_configuration_refuses_models_still_referenced(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _preset_config(tmp_path, monkeypatch)
+    workspace = tmp_path / "runtime-ws"
+    SkillStore(workspace).issue_relay_client(client_id="codewhale", model_preset="relayed")
+
+    for name in ("used", "fallback", "relayed", "missing"):
+        with pytest.raises(WebUISettingsError):
+            delete_model_configuration({"name": [name]}, workspace=workspace)
+
+    payload = delete_model_configuration({"name": ["spare"]}, workspace=workspace)
+
+    assert [row["name"] for row in payload["model_presets"]] == [
+        "default", "used", "relayed", "fallback",
+    ]
+
+
+def test_reasoning_effort_is_saved_on_the_selected_configuration(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _preset_config(tmp_path, monkeypatch)
+
+    update_model_configuration({"name": ["used"], "reasoning_effort": ["xhigh"]})
+    assert load_config().model_presets["used"].reasoning_effort == "xhigh"
+    update_model_configuration({"name": ["used"], "reasoning_effort": [""]})
+    assert load_config().model_presets["used"].reasoning_effort is None
+    with pytest.raises(WebUISettingsError):
+        update_model_configuration({"name": ["used"], "reasoning_effort": ["ultra"]})
+
+    update_agent_settings({"reasoning_effort": ["low"]})
+    assert load_config().agents.defaults.reasoning_effort == "low"
+
+
+def test_oauth_model_list_requires_login_and_hides_failure_details(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _preset_config(tmp_path, monkeypatch)
+    signed_in = {"configured": False}
+    monkeypatch.setattr(
+        "nanobot.webui.settings_api._oauth_provider_status", lambda spec: signed_in
+    )
+
+    def fail(provider: str, proxy: str | None = None):
+        raise RuntimeError("Bearer secret-token")
+
+    monkeypatch.setattr("nanobot.webui.settings_api.fetch_oauth_models", fail)
+    query = {"provider": ["openai_codex"]}
+
+    assert provider_models_payload(query)["status"] == "not_configured"
+    signed_in["configured"] = True
+    payload = provider_models_payload(query)
+    assert payload["status"] == "error"
+    assert "secret-token" not in json.dumps(payload)
+
+
+@pytest.mark.parametrize(
+    ("provider", "body", "expected"),
+    [
+        (
+            "openai_codex",
+            {"models": [
+                {"slug": "gpt-a", "visibility": "list", "context_window": 272000,
+                 "supported_reasoning_levels": [{"effort": "low"}, {"effort": "ultra"}]},
+                {"slug": "hidden", "visibility": "hide"},
+            ]},
+            [{"id": "openai-codex/gpt-a", "context_window": 272000, "reasoning_efforts": ["low"]}],
+        ),
+        (
+            "xai_grok",
+            {"data": [{"id": "grok-a", "reasoning_efforts": [{"value": "high"}]}]},
+            [{"id": "xai-grok/grok-a", "reasoning_efforts": ["high"]}],
+        ),
+    ],
+)
+def test_oauth_catalog_parsing(
+    monkeypatch: pytest.MonkeyPatch, provider: str, body: dict, expected: list
+) -> None:
+    token = SimpleNamespace(access="t", account_id="a")
+    monkeypatch.setattr("oauth_cli_kit.get_token", lambda: token)
+    monkeypatch.setattr(
+        "nanobot.providers.xai_oauth.get_xai_oauth_token", lambda **_: token
+    )
+    monkeypatch.setattr("nanobot.providers.xai_grok_provider._build_model_headers", lambda _: {})
+    monkeypatch.setattr(
+        "nanobot.webui.oauth_model_catalog._get", lambda *args, **kwargs: body
+    )
+
+    assert fetch_oauth_models(provider) == expected

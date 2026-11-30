@@ -659,6 +659,8 @@ export interface ProviderModelInfo {
   label?: string | null;
   owned_by?: string | null;
   context_window?: number | null;
+  /** Sent only by sign-in provider catalogs. */
+  reasoning_efforts?: string[];
 }
 
 export interface ProviderModelsPayload {
@@ -701,6 +703,8 @@ export interface SettingsPayload {
     bot_icon: string;
     tool_hint_max_length: number;
   };
+  /** Absent until the gateway restarts onto a build that records model history. */
+  recent_models?: ModelRef[];
   model_presets: Array<{
     name: string;
     label: string;
@@ -1099,11 +1103,18 @@ export interface McpPresetsPayload {
   };
 }
 
+export interface ModelRef {
+  provider: string;
+  model: string;
+}
+
 export interface SettingsUpdate {
   model?: string;
   provider?: string;
   modelPreset?: string | null;
   contextWindowTokens?: number;
+  /** Empty string restores the provider default. */
+  reasoningEffort?: string;
   timezone?: string;
   botName?: string;
   botIcon?: string;
@@ -1123,6 +1134,7 @@ export interface ModelConfigurationUpdate {
   provider?: string;
   model?: string;
   contextWindowTokens?: number;
+  reasoningEffort?: string;
 }
 
 export interface ProviderSettingsUpdate {

@@ -294,7 +294,7 @@ export function SegmentedControl({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-1.5 text-[12.5px] text-foreground">
+    <div className="inline-flex flex-wrap items-center gap-1.5 text-[12.5px] text-foreground">
       {options.map((option) => (
         <button
           key={option.value}
@@ -302,7 +302,7 @@ export function SegmentedControl({
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
-            "flex-1 rounded-lg border px-[9px] py-[9px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            "flex-1 whitespace-nowrap rounded-lg border px-[9px] py-[9px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             value === option.value
               ? "border-primary bg-primary font-semibold text-primary-foreground"
               : "border-border-strong bg-background hover:border-primary",

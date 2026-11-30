@@ -33,6 +33,9 @@ from nanobot.providers.image_generation import (
 )
 from nanobot.providers.registry import PROVIDERS, create_dynamic_spec, find_by_name
 from nanobot.security.workspace_access import workspace_sandbox_status
+from nanobot.skill_store import SkillStore, skillstore_path
+from nanobot.webui.oauth_model_catalog import CATALOG_PROVIDERS, fetch_oauth_models
+from nanobot.webui.recent_models import recent_models, record_model_change
 from nanobot.webui.token_usage import token_usage_payload
 from nanobot.webui.workspaces import (
     read_webui_default_access_mode,
@@ -104,6 +107,9 @@ _XAI_WEBUI_OAUTH_MAX_FLOWS = 8
 _xai_webui_oauth_flows: dict[str, Any] = {}
 _xai_webui_oauth_flows_lock = threading.Lock()
 _MODEL_CONFIGURATION_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
+_ACCEPTED_REASONING_EFFORTS = frozenset(
+    {"none", "minimal", "low", "medium", "high", "xhigh", "max", "adaptive"}
+)
 _ENV_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 class WebUISettingsError(ValueError):
@@ -500,6 +506,9 @@ def provider_models_payload(query: QueryParams) -> dict[str, Any]:
         raise WebUISettingsError("unknown provider")
     spec, provider_key, provider_config = resolved_provider
 
+    if spec.name in CATALOG_PROVIDERS:
+        return _oauth_models_payload(spec, provider_key, provider_config)
+
     catalog_kind = _model_catalog_kind(spec)
     base_payload: dict[str, Any] = {
         "provider": provider_key,
@@ -583,6 +592,31 @@ def provider_models_payload(query: QueryParams) -> dict[str, Any]:
     }
 
 
+def _oauth_models_payload(spec: Any, provider_key: str, provider_config: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "provider": provider_key,
+        "label": spec.label,
+        "catalog_kind": "official",
+        "models": [],
+        "model_count": 0,
+        "message": None,
+        "fetched_at": time.time(),
+    }
+    # Check first: asking for a token without a stored login may import one from elsewhere.
+    if not _oauth_provider_status(spec)["configured"]:
+        return {**payload, "status": "not_configured", "message": "Sign in to load models."}
+    try:
+        models = fetch_oauth_models(spec.name, _resolve_env_placeholders(provider_config.proxy))
+    except Exception as exc:
+        # The message may carry request details, so report only the failure type.
+        return {
+            **payload,
+            "status": "error",
+            "message": f"Could not load models ({type(exc).__name__}).",
+        }
+    return {**payload, "status": "available", "models": models, "model_count": len(models)}
+
+
 def _parse_bool(value: str, field: str) -> bool:
     normalized = value.strip().lower()
     if normalized not in {"1", "0", "true", "false", "yes", "no"}:
@@ -602,6 +636,17 @@ def _parse_context_window_tokens(value: str | None) -> int | None:
             "context_window_tokens must be 65536, 200000, 262144, or 500000"
         )
     return parsed
+
+
+def _parse_reasoning_effort(query: QueryParams) -> tuple[bool, str | None]:
+    """(was it sent, value); an empty value restores the provider default."""
+    raw = _query_first_alias(query, "reasoning_effort", "reasoningEffort")
+    if raw is None:
+        return False, None
+    value = raw.strip().lower()
+    if value and value not in _ACCEPTED_REASONING_EFFORTS:
+        raise WebUISettingsError("unknown reasoning effort")
+    return True, value or None
 
 
 def _model_configuration_slug(label: str) -> str:
@@ -705,6 +750,22 @@ def _transcription_provider_rows(config: Any) -> list[dict[str, Any]]:
             "default_api_base": spec.default_api_base if spec and spec.default_api_base else None,
         })
     return rows
+
+
+def _model_ref(config: Any, preset: ModelPresetConfig) -> tuple[str, str]:
+    """(provider, model) of a preset, with ``auto`` resolved to the provider it picks."""
+    provider = preset.provider
+    if provider == "auto":
+        provider = config.get_provider_name(preset.model, preset=preset) or provider
+    return provider, preset.model
+
+
+def _active_model_ref(config: Any) -> tuple[str, str]:
+    try:
+        preset = config.resolve_preset()
+    except Exception:
+        preset = config.resolve_default_preset()
+    return _model_ref(config, preset)
 
 
 def settings_payload(
@@ -824,6 +885,10 @@ def settings_payload(
             "tool_hint_max_length": defaults.tool_hint_max_length,
         },
         "model_presets": model_presets,
+        "recent_models": recent_models(
+            _model_ref(config, effective_preset),
+            [_model_ref(config, preset) for preset in config.model_presets.values()],
+        ),
         "providers": providers,
         "web_search": {
             "provider": search_provider,
@@ -953,6 +1018,7 @@ def settings_usage_payload() -> dict[str, Any]:
 
 def update_agent_settings(query: QueryParams) -> dict[str, Any]:
     config = load_config()
+    previous_model = _active_model_ref(config)
     defaults = config.agents.defaults
     changed = False
     restart_required = False
@@ -993,6 +1059,11 @@ def update_agent_settings(query: QueryParams) -> dict[str, Any]:
         and defaults.context_window_tokens != context_window_tokens
     ):
         defaults.context_window_tokens = context_window_tokens
+        changed = True
+
+    effort_sent, reasoning_effort = _parse_reasoning_effort(query)
+    if effort_sent and defaults.reasoning_effort != reasoning_effort:
+        defaults.reasoning_effort = reasoning_effort
         changed = True
 
     timezone = _query_first(query, "timezone")
@@ -1046,6 +1117,7 @@ def update_agent_settings(query: QueryParams) -> dict[str, Any]:
 
     if changed:
         save_config(config)
+        record_model_change(previous_model, _active_model_ref(config))
     return settings_payload(requires_restart=restart_required)
 
 
@@ -1067,6 +1139,7 @@ def create_model_configuration(query: QueryParams) -> dict[str, Any]:
     if name in config.model_presets:
         raise WebUISettingsError("configuration already exists", status=409)
     _validate_configured_provider(config, provider)
+    previous_model = _active_model_ref(config)
 
     base = config.resolve_default_preset()
     config.model_presets[name] = ModelPresetConfig(
@@ -1080,6 +1153,7 @@ def create_model_configuration(query: QueryParams) -> dict[str, Any]:
     )
     config.agents.defaults.model_preset = name
     save_config(config)
+    record_model_change(previous_model, _active_model_ref(config))
     return settings_payload()
 
 
@@ -1093,6 +1167,7 @@ def update_model_configuration(query: QueryParams) -> dict[str, Any]:
     if preset is None:
         raise WebUISettingsError("unknown model configuration")
 
+    previous_model = _active_model_ref(config)
     changed = False
     label = _query_first_alias(query, "label", "displayName")
     if label is not None:
@@ -1132,12 +1207,52 @@ def update_model_configuration(query: QueryParams) -> dict[str, Any]:
         preset.context_window_tokens = context_window_tokens
         changed = True
 
+    effort_sent, reasoning_effort = _parse_reasoning_effort(query)
+    if effort_sent and preset.reasoning_effort != reasoning_effort:
+        preset.reasoning_effort = reasoning_effort
+        changed = True
+
     if config.agents.defaults.model_preset != name:
         config.agents.defaults.model_preset = name
         changed = True
 
     if changed:
         save_config(config)
+        record_model_change(previous_model, _active_model_ref(config))
+    return settings_payload()
+
+
+def _relay_clients_using(config: Any, workspace: Path | None, preset: str) -> list[str]:
+    root = workspace or config.workspace_path
+    if not skillstore_path(root).is_file():
+        return []
+    return [
+        client.client_id
+        for client in SkillStore(root).list_relay_clients()
+        if client.status == "active" and client.model_preset == preset
+    ]
+
+
+def delete_model_configuration(
+    query: QueryParams,
+    *,
+    workspace: Path | None = None,
+) -> dict[str, Any]:
+    name = (_query_first(query, "name") or "").strip()
+    config = load_config()
+    if name not in config.model_presets:
+        raise WebUISettingsError("unknown model configuration")
+    if config.agents.defaults.model_preset == name:
+        raise WebUISettingsError("this model is in use; change to another one first", status=409)
+    if name in config.agents.defaults.fallback_models:
+        raise WebUISettingsError("this model is used as a fallback", status=409)
+    clients = _relay_clients_using(config, workspace, name)
+    if clients:
+        raise WebUISettingsError(
+            f"this model is used by relay clients: {', '.join(clients)}", status=409
+        )
+    del config.model_presets[name]
+    save_config(config)
     return settings_payload()
 
 

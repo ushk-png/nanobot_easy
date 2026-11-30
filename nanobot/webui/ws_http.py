@@ -223,6 +223,7 @@ class GatewayHTTPHandler:
             error_response=_http_error,
             runtime_surface=runtime_surface,
             runtime_capabilities=self._capabilities,
+            workspace_path=skills_workspace_path,
         )
 
     def workspace_controls_available(self, connection: Any) -> bool:

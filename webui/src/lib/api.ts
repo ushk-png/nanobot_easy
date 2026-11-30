@@ -839,6 +839,9 @@ export async function updateSettings(
   if (update.contextWindowTokens !== undefined) {
     query.set("context_window_tokens", String(update.contextWindowTokens));
   }
+  if (update.reasoningEffort !== undefined) {
+    query.set("reasoning_effort", update.reasoningEffort);
+  }
   if (update.timezone !== undefined) query.set("timezone", update.timezone);
   if (update.botName !== undefined) query.set("bot_name", update.botName);
   if (update.botIcon !== undefined) query.set("bot_icon", update.botIcon);
@@ -877,8 +880,24 @@ export async function updateModelConfiguration(
   if (configuration.contextWindowTokens !== undefined) {
     query.set("context_window_tokens", String(configuration.contextWindowTokens));
   }
+  if (configuration.reasoningEffort !== undefined) {
+    query.set("reasoning_effort", configuration.reasoningEffort);
+  }
   return request<SettingsPayload>(
     `${base}/api/settings/model-configurations/update?${query}`,
+    token,
+  );
+}
+
+export async function deleteModelConfiguration(
+  token: string,
+  name: string,
+  base: string = "",
+): Promise<SettingsPayload> {
+  const query = new URLSearchParams();
+  query.set("name", name);
+  return request<SettingsPayload>(
+    `${base}/api/settings/model-configurations/delete?${query}`,
     token,
   );
 }

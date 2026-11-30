@@ -16,6 +16,7 @@ import {
 import type { SettingsPayload, NanobotFeatureInfo, NanobotFeaturesPayload } from "@/lib/types";
 import { ProviderOAuthLoginDialog } from "@/components/settings/ProviderOAuthLoginDialog";
 import { useProviderOAuthFlow } from "@/hooks/useProviderOAuthFlow";
+import { isListedProvider } from "@/components/settings/settings-helpers";
 import "./onboarding-wizard.css";
 
 // The "로컬 모델" card is a category, not one real provider — each local
@@ -108,8 +109,12 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
     };
   }, [token]);
 
-  const providers = settings?.providers ?? [];
+  const providers = (settings?.providers ?? []).filter(isListedProvider);
   const primaryProviders = providers.filter((p) => PRIMARY_PROVIDERS.includes(p.name));
+  // `providers` already dropped unlisted ones, so a missing row means "listed only if not hidden".
+  const localBackends = LOCAL_BACKENDS.filter((b) =>
+    isListedProvider(providers.find((row) => row.name === b.id) ?? { name: b.id }),
+  );
   const selectedProvider = providers.find((p) => p.name === selectedProviderName) ?? null;
   const effectiveProviderName = codexMode ? "openai_codex" : selectedProviderName;
   const effectiveProvider = providers.find((p) => p.name === effectiveProviderName) ?? null;
@@ -428,6 +433,7 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
               <StepModel
                 tx={tx}
                 primaryProviders={primaryProviders}
+                localBackends={localBackends}
                 selectedProviderName={selectedProviderName}
                 effectiveProvider={effectiveProvider}
                 onPick={pickProvider}
@@ -536,6 +542,7 @@ type Tx = (key: string, fallback: string, values?: Record<string, unknown>) => s
 function StepModel({
   tx,
   primaryProviders,
+  localBackends,
   selectedProviderName,
   effectiveProvider,
   onPick,
@@ -563,6 +570,7 @@ function StepModel({
 }: {
   tx: Tx;
   primaryProviders: SettingsPayload["providers"];
+  localBackends: typeof LOCAL_BACKENDS;
   selectedProviderName: string | null;
   effectiveProvider: SettingsPayload["providers"][number] | null;
   onPick: (name: string) => void;
@@ -719,7 +727,7 @@ function StepModel({
             error={error}
           />
           <div className="ne-chips" style={{ marginTop: 14 }}>
-            {LOCAL_BACKENDS.map((b) => (
+            {localBackends.map((b) => (
               <button
                 type="button"
                 key={b.id}

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from websockets.http11 import Request as WsRequest
@@ -32,6 +33,7 @@ from nanobot.webui.settings_api import (
     create_model_configuration,
     decorate_settings_payload,
     delete_agent_profile,
+    delete_model_configuration,
     login_oauth_provider,
     logout_oauth_provider,
     provider_models_payload,
@@ -83,7 +85,9 @@ class WebUISettingsRouter:
         error_response: Callable[[int, str | None], Response],
         runtime_surface: str,
         runtime_capabilities: dict[str, Any],
+        workspace_path: Path | None = None,
     ) -> None:
+        self._workspace_path = workspace_path
         self.bus = bus
         self.logger = logger
         self._check_api_token = check_api_token
@@ -105,6 +109,8 @@ class WebUISettingsRouter:
             return self._handle_settings_model_configuration_create(request)
         if path == "/api/settings/model-configurations/update":
             return self._handle_settings_model_configuration_update(request)
+        if path == "/api/settings/model-configurations/delete":
+            return self._handle_settings_model_configuration_delete(request)
         if path == "/api/settings/provider/update":
             return self._handle_settings_provider_update(request)
         if path == "/api/settings/provider-models":
@@ -247,6 +253,17 @@ class WebUISettingsRouter:
             return self._unauthorized()
         try:
             payload = create_model_configuration(self._query(request))
+        except WebUISettingsError as e:
+            return self._error_response(e.status, e.message)
+        return self._json_response(self._with_restart_state(payload))
+
+    def _handle_settings_model_configuration_delete(self, request: WsRequest) -> Response:
+        if not self._authorized(request):
+            return self._unauthorized()
+        try:
+            payload = delete_model_configuration(
+                self._query(request), workspace=self._workspace_path
+            )
         except WebUISettingsError as e:
             return self._error_response(e.status, e.message)
         return self._json_response(self._with_restart_state(payload))
