@@ -801,6 +801,43 @@ class MemoryStore:
                 logger.warning("Failed to prune dream session {}", path)
 
 
+def same_endpoint(first: LLMProvider, second: LLMProvider) -> bool:
+    """True when both providers send to the same service with the same adapter.
+
+    A background model override only falls back to the chat model under this condition, so memory
+    text meant for one service (say a local model) is never resent to another.
+    """
+    return type(first) is type(second) and (
+        getattr(first, "api_base", None) == getattr(second, "api_base", None))
+
+
+async def run_dream_turn(
+    loop: Any, store: MemoryStore, prompt: str, *, session_key: str,
+    on_progress: Callable[..., Any],
+) -> Any:
+    """Run one Dream turn, retrying on the chat model if the Dream model does not complete."""
+    model = getattr(loop, "dream_model", None)
+
+    async def run(run_model: Any) -> Any:
+        return await loop.process_direct(
+            prompt, session_key=session_key, ephemeral=True, tools=store.build_dream_tools(),
+            on_progress=on_progress, model=run_model,
+        )
+
+    if not isinstance(model, str) or model == loop.model:
+        return await run(model)
+    before = store.dream_content_diff()
+    response = await run(model)
+    factory = loop._model_provider_factory
+    if (store.dream_run_completed(response)
+            or store.dream_content_diff() != before  # partly applied: do not run it twice
+            or factory is None
+            or not same_endpoint(factory(model, loop.model_preset), loop.provider)):
+        return response
+    logger.warning("Dream model {} did not complete; retrying with {}", model, loop.model)
+    return await run(None)
+
+
 # ---------------------------------------------------------------------------
 # Consolidator — lightweight token-budget triggered consolidation
 # ---------------------------------------------------------------------------
@@ -875,10 +912,14 @@ class Consolidator:
         max_completion_tokens: int = 4096,
         consolidation_ratio: float = 0.5,
         unified_session: bool = False,
+        model_override: str | None = None,
+        override_provider: Callable[[str], LLMProvider] | None = None,
     ):
         self.store = store
         self.provider = provider
         self.model = model
+        self.model_override = model_override
+        self._override_provider = override_provider
         self.sessions = sessions
         self.context_window_tokens = context_window_tokens
         self.max_completion_tokens = max_completion_tokens
@@ -1193,6 +1234,31 @@ class Consolidator:
         self._note_stop(session.key, "session not saved; progress rolled back")
         return False
 
+    async def _request_summary(self, request: list[dict[str, Any]]) -> Any:
+        """Ask the override model for a summary when one is set, else the chat model."""
+        override = self.model_override
+        if override and override != self.model and self._override_provider is not None:
+            chat_provider = self.provider
+            provider = None
+            try:
+                provider = self._override_provider(override)
+                response = await provider.chat_with_retry(
+                    model=override, messages=request, tools=None, tool_choice=None,
+                )
+            except Exception:
+                if provider is None or not same_endpoint(provider, chat_provider):
+                    raise
+                logger.warning("Consolidation model {} failed; using {}", override, self.model)
+            else:
+                if (response.finish_reason not in {"error", "length"}
+                        and (response.content or "").strip()) \
+                        or not same_endpoint(provider, chat_provider):
+                    return response
+                logger.warning("Consolidation model {} failed; using {}", override, self.model)
+        return await self.provider.chat_with_retry(
+            model=self.model, messages=request, tools=None, tool_choice=None,
+        )
+
     async def archive(
         self,
         messages: list[dict],
@@ -1241,12 +1307,7 @@ class Consolidator:
                     )
                 request = self._summary_request_messages(formatted)
             with usage_ledger.bound(usage_ledger.background_job("memory_consolidation", parent=usage_ledger.current_scope())):
-                response = await self.provider.chat_with_retry(
-                    model=self.model,
-                    messages=request,
-                    tools=None,
-                    tool_choice=None,
-                )
+                response = await self._request_summary(request)
             if response.finish_reason in {"error", "length"}:
                 raise RuntimeError("Consolidation did not return a complete summary")
             summary = (response.content or "").strip()

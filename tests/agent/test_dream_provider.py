@@ -1,11 +1,13 @@
 """Dream model overrides select their own provider without changing chat routing."""
 
 import asyncio
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from nanobot.agent.loop import AgentLoop
+from nanobot.agent.memory import Consolidator, MemoryStore, run_dream_turn
 from nanobot.config.schema import Config
 from nanobot.providers.base import LLMResponse
 from nanobot.providers.factory import make_model_override_provider, make_provider
@@ -150,3 +152,107 @@ async def test_override_uses_the_current_runtime_preset(tmp_path, monkeypatch):
         assert loop.model == "proxy-chat-model"
     finally:
         loop.stop()
+
+
+class _Store:
+    """The parts of MemoryStore a Dream turn uses, with a scripted file diff."""
+
+    dream_run_completed = staticmethod(MemoryStore.dream_run_completed)
+
+    def __init__(self, *diffs):
+        self.diffs = list(diffs)
+
+    def build_dream_tools(self):
+        return None
+
+    def dream_content_diff(self):
+        return self.diffs.pop(0) if self.diffs else ""
+
+
+def _dream_loop(tmp_path, *replies):
+    config = dream_config(tmp_path, "gpt-4.1-mini")
+    chat = make_provider(config)
+    loop = AgentLoop.from_config(config, provider=chat)
+    models = []
+
+    async def process_direct(prompt, *, model=None, **_kwargs):
+        models.append(model)
+        return SimpleNamespace(metadata={"_stop_reason": replies[len(models) - 1]})
+
+    loop.process_direct = process_direct
+    return loop, models
+
+
+@pytest.mark.parametrize(
+    ("replies", "diffs", "expected"),
+    [
+        (("completed",), ("", ""), ["gpt-4.1-mini"]),
+        (("error", "completed"), ("", ""), ["gpt-4.1-mini", None]),
+        (("error",), ("", "MEMORY.md: +1 -0"), ["gpt-4.1-mini"]),  # partly applied
+    ],
+)
+async def test_dream_retries_on_the_chat_model_only_when_nothing_changed(
+    tmp_path, replies, diffs, expected,
+):
+    loop, models = _dream_loop(tmp_path, *replies)
+    try:
+        await run_dream_turn(loop, _Store(*diffs), "Consolidate.", session_key="dream:t",
+                             on_progress=None)
+        assert models == expected
+    finally:
+        loop.stop()
+
+
+async def test_dream_never_retries_across_services(tmp_path):
+    config = dream_config(tmp_path)  # Dream on Anthropic, chat on OpenAI
+    loop = AgentLoop.from_config(config, provider=make_provider(config))
+    models = []
+
+    async def process_direct(prompt, *, model=None, **_kwargs):
+        models.append(model)
+        return SimpleNamespace(metadata={"_stop_reason": "error"})
+
+    loop.process_direct = process_direct
+    try:
+        await run_dream_turn(loop, _Store(), "Consolidate.", session_key="dream:t",
+                             on_progress=None)
+        assert models == [loop.dream_model]
+    finally:
+        loop.stop()
+
+
+@pytest.mark.parametrize(
+    ("override_reply", "same_service", "expected_models"),
+    [
+        (LLMResponse(content="summary"), True, ["cheap"]),
+        (LLMResponse(content="nope", finish_reason="error"), True, ["cheap", "main"]),
+        (RuntimeError("no such model"), True, ["cheap", "main"]),
+        (LLMResponse(content="nope", finish_reason="error"), False, ["cheap"]),
+    ],
+)
+async def test_consolidation_model_override_and_fallback(
+    override_reply, same_service, expected_models,
+):
+    asked = []
+
+    class Adapter:
+        def __init__(self, reply, api_base=None):
+            self.reply, self.api_base = reply, api_base
+
+        async def chat_with_retry(self, *, model, **_kwargs):
+            asked.append(model)
+            if isinstance(self.reply, Exception):
+                raise self.reply
+            return self.reply
+
+    chat = Adapter(LLMResponse(content="main summary"))
+    override = Adapter(override_reply, None if same_service else "http://elsewhere")
+    consolidator = Consolidator(
+        store=MagicMock(), provider=chat, model="main", sessions=MagicMock(),
+        context_window_tokens=1000, build_messages=MagicMock(), get_tool_definitions=MagicMock(),
+        model_override="cheap", override_provider=lambda _name: override,
+    )
+
+    await consolidator._request_summary([{"role": "user", "content": "x"}])
+
+    assert asked == expected_models

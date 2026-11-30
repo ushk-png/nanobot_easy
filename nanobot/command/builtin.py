@@ -387,7 +387,7 @@ async def cmd_dream(ctx: CommandContext) -> OutboundMessage:
         async def _silent(*_args, **_kwargs):
             pass
 
-        from nanobot.agent.memory import MemoryStore
+        from nanobot.agent.memory import MemoryStore, run_dream_turn
 
         dream_session_key = MemoryStore.dream_session_key
         build_dream_commit_message = MemoryStore.build_dream_commit_message
@@ -409,13 +409,8 @@ async def cmd_dream(ctx: CommandContext) -> OutboundMessage:
                 return
             prompt, last_cursor = result
             key = dream_session_key()
-            resp = await loop.process_direct(
-                prompt,
-                session_key=key,
-                ephemeral=True,
-                tools=store.build_dream_tools(),
-                on_progress=_silent,
-                model=getattr(loop, "dream_model", None),
+            resp = await run_dream_turn(
+                loop, store, prompt, session_key=key, on_progress=_silent,
             )
             elapsed = time.monotonic() - t0
             # Ground truth: the real file delta, not the LLM's self-report.

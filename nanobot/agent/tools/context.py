@@ -16,6 +16,13 @@ current_tool_output_limit: ContextVar[int | None] = ContextVar(
 )
 
 
+# Number of user/sub-agent messages queued for the running turn; bound by the runner around a tool
+# call so a tool that waits can give way to them.
+current_pending_input_count: ContextVar[Callable[[], int] | None] = ContextVar(
+    "nanobot_pending_input_count", default=None,
+)
+
+
 @dataclass(frozen=True)
 class RequestContext:
     """Per-request context injected into tools at message-processing time."""

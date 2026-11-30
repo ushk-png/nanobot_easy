@@ -250,6 +250,7 @@ class AgentLoop:
         timezone: str | None = None,
         session_ttl_minutes: int = 0,
         consolidation_ratio: float = 0.5,
+        consolidation_model: str | None = None,
         hooks: list[AgentHook] | None = None,
         unified_session: bool = False,
         disabled_skills: list[str] | None = None,
@@ -469,6 +470,11 @@ class AgentLoop:
             max_completion_tokens=provider.generation.max_tokens,
             consolidation_ratio=consolidation_ratio,
             unified_session=unified_session,
+            model_override=(consolidation_model or "").strip() or None,
+            override_provider=(
+                (lambda name: model_provider_factory(name, self.model_preset))
+                if model_provider_factory is not None else None
+            ),
         )
         self.auto_compact = AutoCompact(
             sessions=self.sessions,
@@ -558,6 +564,7 @@ class AgentLoop:
             proactive_method_inline=defaults.proactive_method_inline,
             session_ttl_minutes=defaults.session_ttl_minutes,
             consolidation_ratio=defaults.consolidation_ratio,
+            consolidation_model=defaults.consolidation_model_override,
             tools_config=config.tools,
             model_presets=preset_helpers.configured_model_presets(config),
             model_preset=defaults.model_preset,
@@ -1273,6 +1280,7 @@ class AgentLoop:
                 retry_wait_callback=on_retry_wait,
                 checkpoint_callback=_checkpoint,
                 injection_callback=_drain_pending,
+                pending_input_count=pending_queue.qsize if pending_queue is not None else None,
                 # Sustained goals may legitimately exceed NANOBOT_LLM_TIMEOUT_S; idle stall
                 # is still capped by NANOBOT_STREAM_IDLE_TIMEOUT_S in streaming providers.
                 llm_timeout_s=runner_wall_llm_timeout_s(
@@ -1822,7 +1830,8 @@ class AgentLoop:
 
         from nanobot.providers import usage_ledger
         usage = usage_ledger.request_scope(usage_ledger.purpose_for_session_key(key),
-                                           workspace=self.workspace, request_key=ctx.turn_id)
+                                           workspace=self.workspace, request_key=ctx.turn_id,
+                                           conversation_key=key)
         with self.sessions.session_scope(ctx.session), usage_ledger.bound(usage):
             return await self._run_turn_states(ctx)
 

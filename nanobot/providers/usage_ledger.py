@@ -100,6 +100,9 @@ class UsageScope:
     request_id: str | None = None          # a logical user/automation request (one turn)
     job_id: str | None = None              # a separate background job
     linked_request_id: str | None = None   # the request that started the job, when known
+    # Opaque id of the conversation (or kind of background job) whose calls share a prompt prefix.
+    # Providers use it to route prompt caching; it is never written to a record.
+    affinity_id: str | None = None
 
 
 _scope: ContextVar[UsageScope | None] = ContextVar("nanobot_usage_scope", default=None)
@@ -138,10 +141,12 @@ def current_scope() -> UsageScope | None:
     return _scope.get()
 
 
-def request_scope(purpose: str, *, workspace: Any, request_key: Any) -> UsageScope:
+def request_scope(purpose: str, *, workspace: Any, request_key: Any,
+                  conversation_key: str | None = None) -> UsageScope:
     ws_id, ws_name = _workspace_ref(workspace)
+    affinity = opaque_id(f"{ws_id}:{conversation_key}") if conversation_key else None
     return UsageScope(purpose=purpose, workspace_id=ws_id, workspace_name=ws_name,
-                      request_id=opaque_id(request_key))
+                      request_id=opaque_id(request_key), affinity_id=affinity)
 
 
 def background_job(purpose: str, *, parent: UsageScope | None = None,
@@ -151,8 +156,11 @@ def background_job(purpose: str, *, parent: UsageScope | None = None,
     ws_id, ws_name = _workspace_ref(workspace) if workspace is not None else (
         (parent.workspace_id, parent.workspace_name) if parent else (None, None))
     linked = (parent.request_id or parent.linked_request_id) if parent else None
+    job_id = uuid.uuid4().hex
+    # Each subagent is its own conversation; other job kinds repeat the same prompt prefix.
+    affinity = opaque_id(job_id if purpose == "subagent" else f"{ws_id}:job:{purpose}")
     return UsageScope(purpose=purpose, workspace_id=ws_id, workspace_name=ws_name,
-                      job_id=uuid.uuid4().hex, linked_request_id=linked)
+                      job_id=job_id, linked_request_id=linked, affinity_id=affinity)
 
 
 def enter(scope: UsageScope | None):

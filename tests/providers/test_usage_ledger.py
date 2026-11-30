@@ -346,3 +346,25 @@ def test_cli_summary_reads_records(ledger, capsys):
     assert usage_ledger.main([str(ledger.path), "--by", "purpose"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["groups"]["conversation"]["measured"]["total_tokens"] == 5
+
+
+async def test_turns_of_one_session_share_the_cache_affinity_id(tmp_path):
+    from unittest.mock import MagicMock
+
+    from nanobot.agent.loop import AgentLoop
+    from nanobot.bus.queue import MessageBus
+
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    loop = AgentLoop(bus=MessageBus(), provider=provider, workspace=tmp_path, model="test-model")
+    seen = []
+
+    async def capture(_ctx):
+        seen.append(usage_ledger.current_scope())
+
+    loop._run_turn_states = capture
+    for session_key in ("cli:a", "cli:a", "cli:b"):
+        await loop.process_direct("hi", session_key=session_key)
+
+    assert seen[0].affinity_id == seen[1].affinity_id != seen[2].affinity_id
+    assert seen[0].request_id != seen[1].request_id

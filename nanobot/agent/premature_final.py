@@ -33,6 +33,12 @@ _OPTIONAL = re.compile(r"\b(?:if you|would you|could|can also|next stage|later s
 _USER_CONDITION = re.compile(
     r"(?:입력|선택|응답|답장|요청|말씀)(?:하시면|하면|해\s*주시면|해주면|주시면)"
 )
+# "I will not change it before approval" is a refusal to act, not remaining work.
+_NEGATED = re.compile(r"않겠|않을게|\b(?:will not|won't)\b", re.I)
+# A reply that ends by asking for permission hands the turn back to the user.
+_ASKS_PERMISSION = re.compile(
+    r"(?:(?:할까요|될까요)|\b(?:shall|should|may) i\b[^?]*)\s*[?？][\s*_`'\")\]]*$", re.I,
+)
 _SENTENCE_BREAK = r"[.!?。！？\n]+|(?<=[다요])\s+(?=(?:지금|이제|먼저|다음으로)\s)"
 _BLOCKER = re.compile(
     r"\b(?:blocked|cannot|can't|unable|failed|error|need your approval|awaiting approval|waiting for approval|incomplete)\b"
@@ -58,6 +64,21 @@ INCOMPLETE = (
 )
 
 
+def _user_text(content: Any) -> str:
+    """The user's own words, without the memory and runtime blocks appended to them."""
+    from nanobot.agent.context import ContextBuilder
+
+    tags = (ContextBuilder._RECENT_MEMORY_TAG, ContextBuilder._RUNTIME_CONTEXT_TAG)
+    if isinstance(content, list):
+        return "\n".join(
+            _user_text(block.get("text", "")) for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ).strip()
+    text = str(content)
+    cut = min((i for i in (text.find(tag) for tag in tags) if i >= 0), default=len(text))
+    return text[:cut].rstrip()
+
+
 def is_premature_final(
     content: str | None,
     messages: list[dict[str, Any]],
@@ -70,9 +91,9 @@ def is_premature_final(
     Successful tools are evidence of attempts, never proof the whole task is done.
     Error outcomes plus a blocker are valid finals. Bookkeeping is not actual work.
     """
-    if not content:
+    if not content or _ASKS_PERMISSION.search(content):
         return False
-    users = [str(m.get("content", "")) for m in messages if m.get("role") == "user"
+    users = [_user_text(m.get("content", "")) for m in messages if m.get("role") == "user"
              and not is_hidden_history_message(m)
              and not str(m.get("content", "")).startswith((
                  "You have an active sustained goal:", "Output limit reached.",
@@ -99,7 +120,8 @@ def is_premature_final(
         return False
     clauses = re.split(_SENTENCE_BREAK, content)
     promises = [c for c in clauses if _PROMISE.search(c) and not _OPTIONAL.search(c)
-                and not _USER_CONDITION.search(c) and not _BLOCKER.search(c)]
+                and not _USER_CONDITION.search(c) and not _BLOCKER.search(c)
+                and not _NEGATED.search(c)]
     if not promises:
         return False
     if any(_BLOCKER.search(c) and not _OPTIONAL.search(c) for c in clauses):

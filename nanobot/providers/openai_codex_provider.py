@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -12,6 +13,7 @@ import httpx
 from loguru import logger
 from oauth_cli_kit import get_token as get_codex_token
 
+from nanobot.providers import usage_ledger
 from nanobot.providers.base import (
     LLMProvider,
     LLMResponse,
@@ -58,17 +60,17 @@ class OpenAICodexProvider(LLMProvider):
         """Shared request logic for both chat() and chat_stream()."""
         model = model or self.default_model
         system_prompt, input_items = convert_messages(messages)
+        cache_key = _cache_affinity_key(messages)
 
         body: dict[str, Any] = {
             "model": _strip_model_prefix(model),
             "store": False,
             "stream": True,
-            "instructions": system_prompt,
             "input": input_items,
             "max_output_tokens": max_tokens,
             "text": {"verbosity": "medium"},
             "include": ["reasoning.encrypted_content"],
-            "prompt_cache_key": _prompt_cache_key(messages[:2]),
+            "prompt_cache_key": cache_key,
             "tool_choice": tool_choice or "auto",
             "parallel_tool_calls": True,
         }
@@ -78,18 +80,42 @@ class OpenAICodexProvider(LLMProvider):
         if tools:
             body["tools"] = convert_tools(tools)
 
+        # GPT-6.2+ bills top-level ``instructions`` at the uncached rate on every request, so the
+        # system prompt goes first in ``input`` (as the official Codex CLI does).
+        instructions_body = {**body, "instructions": system_prompt}
+        if system_prompt:
+            body["input"] = [_developer_message(system_prompt), *input_items]
+        else:
+            body = instructions_body
+
         try:
             token = await asyncio.to_thread(get_codex_token, proxy=self.proxy)
-            headers = _build_headers(token.account_id, token.access)
+            headers = _build_headers(token.account_id, token.access, session_id=cache_key)
 
-            try:
-                content, tool_calls, finish_reason, usage, reasoning_content = await _request_codex(
-                    DEFAULT_CODEX_URL, headers, body, verify=True,
+            async def send(request_body: dict[str, Any]):
+                return await _request_codex(
+                    DEFAULT_CODEX_URL, headers, request_body, verify=True,
                     proxy=self.proxy,
                     on_content_delta=on_content_delta,
                     on_thinking_delta=on_thinking_delta,
                     on_tool_call_delta=on_tool_call_delta,
                 )
+
+            try:
+                try:
+                    result = await send(body)
+                except _CodexHTTPError as e:
+                    if e.status_code != 400 or body is instructions_body:
+                        raise
+                    # Nothing was streamed or billed for a rejected request. If the backend does
+                    # not accept the layout above, fall back rather than failing every turn.
+                    logger.warning(
+                        "Codex returned HTTP 400 (code={}); retrying once with top-level "
+                        "instructions (prompt caching will be poor if this keeps happening)",
+                        e.error_code,
+                    )
+                    result = await send(instructions_body)
+                content, tool_calls, finish_reason, usage, reasoning_content = result
             except Exception as e:
                 if "CERTIFICATE_VERIFY_FAILED" in str(e):
                     # Never retry without verification: the retry would carry the OAuth bearer
@@ -177,8 +203,8 @@ def _build_reasoning_options(reasoning_effort: str | None) -> dict[str, str] | N
     return options
 
 
-def _build_headers(account_id: str, token: str) -> dict[str, str]:
-    return {
+def _build_headers(account_id: str, token: str, session_id: str | None = None) -> dict[str, str]:
+    headers = {
         "Authorization": f"Bearer {token}",
         "chatgpt-account-id": account_id,
         "OpenAI-Beta": "responses=experimental",
@@ -187,6 +213,28 @@ def _build_headers(account_id: str, token: str) -> dict[str, str]:
         "accept": "text/event-stream",
         "content-type": "application/json",
     }
+    if session_id:
+        # The ChatGPT backend derives prompt-cache affinity from this header, not from
+        # ``prompt_cache_key`` alone.
+        headers["session-id"] = session_id
+    return headers
+
+
+def _developer_message(text: str) -> dict[str, Any]:
+    return {"type": "message", "role": "developer",
+            "content": [{"type": "input_text", "text": text}]}
+
+
+def _cache_affinity_key(messages: list[dict[str, Any]]) -> str:
+    """Id shared by the calls of one conversation, across tool iterations and turns."""
+    seed = getattr(usage_ledger.current_scope(), "affinity_id", None)
+    if not seed:
+        # No scope (e.g. the relay): hash up to the first user message, which a growing
+        # conversation keeps unchanged.
+        first_user = next((i for i, m in enumerate(messages) if m.get("role") == "user"),
+                          len(messages) - 1)
+        seed = _prompt_cache_key(messages[:first_user + 1])
+    return str(uuid.UUID(hex=hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]))
 
 
 class _CodexHTTPError(RuntimeError):

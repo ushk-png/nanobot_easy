@@ -153,6 +153,7 @@ class AgentRunSpec:
     retry_wait_callback: Any | None = None
     checkpoint_callback: Any | None = None
     injection_callback: Any | None = None
+    pending_input_count: Callable[[], int] | None = None  # queued messages, without consuming
     llm_timeout_s: float | None = None
     goal_active_predicate: Callable[[], bool] | None = None
     goal_continue_message: GoalContinueMessage | None = None
@@ -1879,7 +1880,10 @@ class AgentRunner:
         return results, events, fatal_error
 
     async def _run_tool(self, spec, tool_call, external_lookup_counts, workspace_violation_counts):
-        from nanobot.agent.tools.context import current_tool_output_limit
+        from nanobot.agent.tools.context import (
+            current_pending_input_count,
+            current_tool_output_limit,
+        )
 
         tool = spec.tools.get(tool_call.name)
         async def operation():
@@ -1897,12 +1901,15 @@ class AgentRunner:
                 event = dict(event, repeat_warning=True)
             return result, event, error
         token = current_tool_output_limit.set(spec.max_tool_result_chars)
+        # Always rebound, so a sub-agent never sees its parent's queue.
+        pending_token = current_pending_input_count.set(spec.pending_input_count)
         try:
             if spec.selected_context and tool is not None and not tool.read_only:
                 return await spec.selected_context.control.run_mutation(
                     tool_call, tool, operation, lambda: self._drain_injections(spec, wait=False))
             return await operation()
         finally:
+            current_pending_input_count.reset(pending_token)
             current_tool_output_limit.reset(token)
 
     async def _run_tool_with_task_note(

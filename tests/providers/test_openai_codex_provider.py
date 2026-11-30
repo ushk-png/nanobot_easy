@@ -9,6 +9,7 @@ import pytest
 from loguru import logger
 
 import nanobot.providers.base as provider_base
+from nanobot.providers import usage_ledger
 from nanobot.providers.openai_codex_provider import (
     OpenAICodexProvider,
     _build_reasoning_options,
@@ -597,3 +598,94 @@ async def test_codex_stream_surfaces_reasoning_summary(monkeypatch) -> None:
 
 async def _append(target: list[str], value: str) -> None:
     target.append(value)
+
+
+def _capture_requests(monkeypatch, outcomes: list[Exception] | None = None):
+    """Record (headers, body) per request; raise the queued outcomes first."""
+    _mock_codex_token(monkeypatch)
+    sent: list[tuple[dict, dict]] = []
+    pending = list(outcomes or [])
+
+    async def fake_request(url, headers, body, verify, **_kwargs):
+        sent.append((headers, body))
+        if pending:
+            raise pending.pop(0)
+        return "ok", [], "stop", {}, None
+
+    monkeypatch.setattr("nanobot.providers.openai_codex_provider._request_codex", fake_request)
+    return sent
+
+
+_CHAT = [{"role": "system", "content": "You are nanobot."}, {"role": "user", "content": "hi"}]
+
+
+@pytest.mark.asyncio
+async def test_codex_puts_system_prompt_first_in_input_and_sends_session_header(monkeypatch):
+    sent = _capture_requests(monkeypatch)
+
+    await OpenAICodexProvider().chat(_CHAT)
+
+    headers, body = sent[0]
+    assert "instructions" not in body
+    assert body["input"][0] == {
+        "type": "message",
+        "role": "developer",
+        "content": [{"type": "input_text", "text": "You are nanobot."}],
+    }
+    assert body["input"][1]["role"] == "user"
+    assert headers["session-id"] == body["prompt_cache_key"]
+    assert len(headers["session-id"]) == 36
+
+
+@pytest.mark.asyncio
+async def test_codex_cache_key_follows_the_session_not_the_messages(monkeypatch, tmp_path):
+    sent = _capture_requests(monkeypatch)
+    provider = OpenAICodexProvider()
+
+    # Two turns of one session whose trimmed history and system prompt differ, then another session.
+    for turn, session_key, text in (("t1", "chat:a", "first"), ("t2", "chat:a", "later"),
+                                    ("t3", "chat:b", "first")):
+        scope = usage_ledger.request_scope("conversation", workspace=tmp_path, request_key=turn,
+                                           conversation_key=session_key)
+        with usage_ledger.bound(scope):
+            await provider.chat([{"role": "system", "content": f"prompt {turn}"},
+                                 {"role": "user", "content": text}])
+
+    keys = [headers["session-id"] for headers, _ in sent]
+    assert keys[0] == keys[1] != keys[2]
+    assert "chat:a" not in keys[0]
+
+
+def test_background_jobs_share_a_cache_key_per_kind_except_subagents(tmp_path):
+    def affinity(purpose):
+        return usage_ledger.background_job(purpose, workspace=tmp_path).affinity_id
+
+    assert affinity("memory_consolidation") == affinity("memory_consolidation")
+    assert affinity("memory_consolidation") != affinity("title")
+    assert affinity("subagent") != affinity("subagent")
+
+
+@pytest.mark.asyncio
+async def test_codex_falls_back_to_instructions_when_layout_is_rejected(monkeypatch):
+    sent = _capture_requests(monkeypatch, [_CodexHTTPError("HTTP 400", status_code=400)])
+
+    response = await OpenAICodexProvider().chat(_CHAT)
+
+    assert response.content == "ok"
+    assert len(sent) == 2
+    assert sent[1][1]["instructions"] == "You are nanobot."
+    assert [item["role"] for item in sent[1][1]["input"]] == ["user"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("messages", "status"),
+    [(_CHAT, 429), ([{"role": "user", "content": "hi"}], 400)],
+)
+async def test_codex_does_not_resend_other_failures(monkeypatch, messages, status):
+    sent = _capture_requests(monkeypatch, [_CodexHTTPError(f"HTTP {status}", status_code=status)])
+
+    response = await OpenAICodexProvider().chat(messages)
+
+    assert response.error_status_code == status
+    assert len(sent) == 1

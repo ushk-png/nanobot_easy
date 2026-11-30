@@ -231,3 +231,36 @@ def test_conditional_user_steps_do_not_promise_current_work(condition):
 ])
 def test_true_promises_still_detected_after_conditional_user_step(text):
     assert is_premature_final(text, [{"role": "user", "content": "학습문장 확인해 줘"}], Tools(), [])
+
+
+def test_appended_memory_and_runtime_context_are_not_the_request() -> None:
+    from nanobot.agent.context import ContextBuilder
+
+    appended = (
+        f"\n\n{ContextBuilder._RECENT_MEMORY_TAG}\n- 게이트웨이 상태 확인해줘\n"
+        f"{ContextBuilder._RECENT_MEMORY_END}\n\n"
+        f"{ContextBuilder._RUNTIME_CONTEXT_TAG}\nverify the target\n"
+        f"{ContextBuilder._RUNTIME_CONTEXT_END}"
+    )
+    reply = "확인하겠습니다."
+    assert not is_premature_final(reply, [{"role": "user", "content": "고마워" + appended}],
+                                  Tools(), [])
+    blocks = [{"type": "text", "text": "고마워"}, {"type": "text", "text": appended.strip()}]
+    assert not is_premature_final(reply, [{"role": "user", "content": blocks}], Tools(), [])
+    assert is_premature_final(reply, [{"role": "user", "content": "상태 확인해줘" + appended}],
+                              Tools(), [])
+
+
+@pytest.mark.parametrize("text", [
+    "설정 파일을 수정해야 해서 승인 전에는 변경하지 않겠습니다.",
+    "먼저 설정을 확인하겠습니다. **기본 모델만 변경할까요?**",
+    "I'll edit the config files. Shall I proceed?",
+])
+def test_refusal_to_act_and_approval_question_are_valid_finals(text) -> None:
+    assert not is_premature_final(text, [{"role": "user", "content": "설정 수정해줘"}],
+                                  Tools(), [])
+
+
+def test_question_earlier_in_the_reply_does_not_excuse_a_promise() -> None:
+    assert is_premature_final("바꿀까요? 아닙니다. 지금 수정하겠습니다.",
+                              [{"role": "user", "content": "설정 수정해줘"}], Tools(), [])
