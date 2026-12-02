@@ -802,7 +802,7 @@ async def test_internal_continuation_queues_turn_without_fake_user_history(
             channel="feishu",
             sender_id="u1",
             chat_id="c-auto",
-            content="start the goal",
+            content="진행해줘",
         ),
         pending_queue=pending,
     )
@@ -817,7 +817,7 @@ async def test_internal_continuation_queues_turn_without_fake_user_history(
     assert [
         {k: v for k, v in m.items() if k in {"role", "content"}}
         for m in session.messages
-    ] == [{"role": "user", "content": "start the goal"}]
+    ] == [{"role": "user", "content": "진행해줘"}]
 
     second = await loop._process_message(queued, pending_queue=asyncio.Queue())
 
@@ -828,7 +828,7 @@ async def test_internal_continuation_queues_turn_without_fake_user_history(
         {k: v for k, v in m.items() if k in {"role", "content"}}
         for m in session.messages
     ] == [
-        {"role": "user", "content": "start the goal"},
+        {"role": "user", "content": "진행해줘"},
         {"role": "assistant", "content": "done"},
     ]
 
@@ -877,7 +877,7 @@ async def test_internal_continuation_preserves_streaming_route_metadata(
         channel="feishu",
         sender_id="u1",
         chat_id="c-stream",
-        content="start the goal",
+        content="진행해줘",
         metadata={
             "_wants_stream": True,
             "message_id": "om_001",
@@ -951,7 +951,7 @@ async def test_websocket_internal_continuation_keeps_single_visible_run(
         channel="websocket",
         sender_id="u1",
         chat_id="c-auto",
-        content="start the goal",
+        content="진행해줘",
         metadata={"webui": True},
     ))
 
@@ -1748,3 +1748,80 @@ def test_save_turn_keeps_tool_results_declared_in_prior_history() -> None:
     )
 
     assert [m["role"] for m in session.messages] == ["assistant", "tool"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_request", ["재시작했어?", "진행해줘", "new goal"])
+async def test_budget_continuation_follows_current_request(tmp_path, user_request):
+    from nanobot.agent.runner import AgentRunResult
+
+    loop = _make_full_loop(tmp_path)
+    loop.consolidator.maybe_consolidate_by_tokens = AsyncMock(return_value=False)
+    session = loop.sessions.get_or_create("telegram:request-scope")
+    if user_request != "new goal":
+        session.metadata[GOAL_STATE_KEY] = {
+            "status": "active", "objective": "Finish the old goal.",
+        }
+    seen = {}
+
+    async def fake_run(spec):
+        seen["finalize"] = spec.finalize_on_max_iterations
+        if user_request == "new goal":
+            session.metadata[GOAL_STATE_KEY] = {
+                "status": "active", "objective": "Finish the new goal.",
+            }
+        else:
+            seen["predicate"] = spec.goal_active_predicate()
+        return AgentRunResult(
+            final_content="budget response", stop_reason="max_iterations",
+            messages=[*spec.initial_messages, {"role": "assistant", "content": "budget response"}],
+        )
+
+    loop.runner.run = fake_run
+    pending = asyncio.Queue()
+    response = await loop._process_message(InboundMessage(
+        channel="telegram", sender_id="u", chat_id="request-scope", content=user_request,
+    ), pending_queue=pending)
+    if user_request == "재시작했어?":
+        assert seen == {"finalize": True, "predicate": False}
+        assert response is not None and response.content == "budget response"
+        assert pending.empty()
+        assert "_sustained_goal_continuation_rounds" not in session.metadata
+    else:
+        if user_request == "진행해줘":
+            assert seen == {"finalize": False, "predicate": True}
+        assert response is None
+        assert pending.qsize() == 1
+        assert pending.get_nowait().metadata[INTERNAL_CONTINUATION_META]
+
+
+@pytest.mark.asyncio
+async def test_full_continuation_queue_keeps_streamed_budget_response(tmp_path):
+    from nanobot.agent.runner import AgentRunResult
+
+    loop = _make_full_loop(tmp_path)
+    loop.consolidator.maybe_consolidate_by_tokens = AsyncMock(return_value=False)
+    session = loop.sessions.get_or_create("telegram:full-queue")
+    session.metadata[GOAL_STATE_KEY] = {"status": "active", "objective": "Finish migration."}
+    pending = asyncio.Queue(maxsize=1)
+    followup = InboundMessage(channel="telegram", sender_id="u", chat_id="full-queue",
+                              content="a new instruction")
+
+    async def fake_run(spec):
+        pending.put_nowait(followup)
+        return AgentRunResult(
+            final_content="budget response", stop_reason="max_iterations",
+            messages=[*spec.initial_messages, {"role": "assistant", "content": "budget response"}],
+        )
+
+    loop.runner.run = fake_run
+    stream, stream_end = AsyncMock(), AsyncMock()
+    response = await asyncio.wait_for(loop._process_message(InboundMessage(
+        channel="telegram", sender_id="u", chat_id="full-queue", content="진행해줘",
+    ), pending_queue=pending, on_stream=stream, on_stream_end=stream_end), timeout=2)
+    stream.assert_awaited_once_with("budget response")
+    stream_end.assert_awaited_once_with(resuming=False)
+    assert response is not None
+    assert pending.get_nowait() is followup
+    assert "_sustained_goal_continuation_rounds" not in session.metadata
+    assert any(m.get("content") == "budget response" for m in session.messages)

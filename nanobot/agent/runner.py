@@ -1400,6 +1400,18 @@ class AgentRunner:
             kwargs["reasoning_effort"] = spec.reasoning_effort
         return kwargs
 
+    @staticmethod
+    def _llm_timeout(spec: AgentRunSpec) -> float | None:
+        """Share the non-streaming deadline policy, including explicit opt-out (<=0)."""
+        timeout_s = spec.llm_timeout_s
+        if timeout_s is None:
+            raw = os.environ.get("NANOBOT_LLM_TIMEOUT_S", "300").strip()
+            try:
+                timeout_s = float(raw)
+            except (TypeError, ValueError):
+                timeout_s = 300.0
+        return timeout_s if timeout_s > 0 else None
+
     async def _request_model(
         self,
         spec: AgentRunSpec,
@@ -1411,18 +1423,7 @@ class AgentRunner:
     ):
         if spec.task_state is not None:
             spec.task_state.model_calls += 1
-        timeout_s: float | None = spec.llm_timeout_s
-        if timeout_s is None:
-            # Default to a finite timeout to avoid per-session lock starvation when an LLM
-            # request hangs indefinitely (e.g. gateway/network stall).
-            # Set NANOBOT_LLM_TIMEOUT_S=0 to disable.
-            raw = os.environ.get("NANOBOT_LLM_TIMEOUT_S", "300").strip()
-            try:
-                timeout_s = float(raw)
-            except (TypeError, ValueError):
-                timeout_s = 300.0
-        if timeout_s is not None and timeout_s <= 0:
-            timeout_s = None
+        timeout_s = self._llm_timeout(spec)
 
         kwargs = self._build_request_kwargs(
             spec,
@@ -1712,7 +1713,22 @@ class AgentRunner:
         if spec.task_state is not None:
             spec.task_state.model_calls += 1
         kwargs = self._build_request_kwargs(spec, messages, tools=None)
-        return await self.provider.chat_with_retry(**kwargs)
+        timeout_s = self._llm_timeout(spec)
+        coro = self.provider.chat_with_retry(**kwargs)
+        try:
+            return (
+                await coro if timeout_s is None
+                else await asyncio.wait_for(coro, timeout=timeout_s)
+            )
+        except asyncio.TimeoutError:
+            if spec.selected_context:
+                spec.selected_context.trace.mark_timeout()
+            return LLMResponse(
+                content=(f"Error calling LLM: timed out after {timeout_s:g}s"
+                         if timeout_s is not None else "Error calling LLM: request timed out"),
+                finish_reason="error",
+                error_kind="timeout",
+            )
 
     @staticmethod
     def _budget_exhausted_finalization_messages(

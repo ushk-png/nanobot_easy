@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import copy
 from typing import Any
 
 from nanobot.config.schema import ModelPresetConfig
@@ -34,6 +35,8 @@ def build_static_preset_snapshot(
     name: str,
     preset: ModelPresetConfig,
 ) -> ProviderSnapshot:
+    # Keep active turns' generation defaults intact while sharing transport clients.
+    provider = copy(provider)
     provider.generation = preset.to_generation_settings()
     return ProviderSnapshot(
         provider=provider,

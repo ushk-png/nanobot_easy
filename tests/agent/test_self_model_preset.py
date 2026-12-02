@@ -320,3 +320,71 @@ def test_from_config_static_preset_loader_does_not_enable_hot_reload(tmp_path) -
         loop = AgentLoop.from_config(config)
     assert loop._provider_snapshot_loader is None
     assert loop._preset_snapshot_loader is not None
+
+
+@pytest.mark.asyncio
+async def test_model_switch_keeps_inflight_turn_on_original_provider(tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from nanobot.providers.base import LLMResponse, ToolCallRequest
+
+    loop = _make_loop(tmp_path)
+    original_provider = loop.provider
+    original_runner = loop.runner
+    original_subagent_runner = loop.subagents.runner
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def original_chat(**kwargs):
+        calls.append(kwargs["model"])
+        if len(calls) == 1:
+            entered.set()
+            await release.wait()
+            return LLMResponse(content="working", tool_calls=[
+                ToolCallRequest(id="c1", name="list_dir", arguments={"path": "."}),
+            ])
+        return LLMResponse(content="original turn complete")
+
+    original_provider.chat_with_retry = original_chat
+    new_provider = _provider("new-model")
+    new_provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="new turn"))
+    task = asyncio.create_task(loop._run_agent_loop(
+        [{"role": "user", "content": "list files"}], ephemeral=True,
+    ))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        loop._apply_provider_snapshot(ProviderSnapshot(
+            provider=new_provider, model="new-model", context_window_tokens=1000,
+            signature=("new",),
+        ), publish_update=False)
+        release.set()
+        result = await asyncio.wait_for(task, timeout=2)
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert result[0] == "original turn complete"
+    assert calls == ["base-model", "base-model"]
+    assert original_runner.provider is original_provider
+    assert original_subagent_runner.provider is original_provider
+    new_provider.chat_with_retry.assert_not_awaited()
+    next_result = await loop._run_agent_loop([], ephemeral=True)
+    assert next_result[0] == "new turn"
+    assert new_provider.chat_with_retry.await_args.kwargs["model"] == "new-model"
+
+
+def test_static_preset_preserves_inflight_provider_generation(tmp_path):
+    loop = _make_loop(tmp_path, presets={
+        "fast": ModelPresetConfig(model="fast-model", max_tokens=2048),
+    })
+    original_runner = loop.runner
+    original_generation = loop.provider.generation
+    loop.set_model_preset("fast")
+    assert original_runner.provider.generation is original_generation
+    assert original_generation.max_tokens == 123
+    assert loop.provider is not original_runner.provider
+    assert loop.provider.generation.max_tokens == 2048

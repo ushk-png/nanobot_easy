@@ -191,7 +191,7 @@ class SubagentManager:
     def set_provider(self, provider: LLMProvider, model: str) -> None:
         self.provider = provider
         self.model = model
-        self.runner.provider = provider
+        self.runner = AgentRunner(provider)
 
     async def spawn(
         self,
