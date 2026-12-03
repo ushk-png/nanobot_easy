@@ -69,6 +69,7 @@ from nanobot.session.goal_state import (
     goal_state_runtime_lines,
     mark_sustained_goal_user_approval,
     runner_wall_llm_timeout_s,
+    sustained_goal_active,
 )
 from nanobot.session.history_visibility import HIDDEN_HISTORY_META
 from nanobot.session.keys import UNIFIED_SESSION_KEY, session_key_for_channel
@@ -141,6 +142,7 @@ class TurnContext:
     all_messages: list[dict[str, Any]] = field(default_factory=list)
     stop_reason: str = ""
     had_injections: bool = False
+    allow_goal_continuation: bool = True
 
     user_persisted_early: bool = False
     save_skip: int = 0
@@ -594,7 +596,7 @@ class AgentLoop:
         self.provider = provider
         self.model = model
         self.context_window_tokens = context_window_tokens
-        self.runner.provider = provider
+        self.runner = AgentRunner(provider)
         self.subagents.set_provider(provider, model)
         self.consolidator.set_provider(provider, model, context_window_tokens)
         self._sync_replay_max_messages()
@@ -1087,6 +1089,7 @@ class AgentLoop:
         hooks: list[AgentHook] | None = None,
         tools: ToolRegistry | None = None,
         user_message: str | None = None,
+        allow_goal_continuation: bool | None = None,
         selected_context: Any | None = None,
         model: str | None = None,
         provider: LLMProvider | None = None,
@@ -1231,6 +1234,13 @@ class AgentLoop:
             )
 
         session_metadata = session.metadata if session is not None else None
+        if allow_goal_continuation is None:
+            allow_goal_continuation = (
+                not sustained_goal_active(session_metadata)
+                or turn_continuation.should_autocontinue_sustained_goal(
+                    session_metadata, message_metadata=metadata, user_message=user_message,
+                )
+            )
         # Only a reply that can reach the user is guarded. Subagent runs and
         # internal continuations share this loop but must not inherit it:
         # Genie-only behavior stays in the Genie config, not in this default.
@@ -1301,6 +1311,7 @@ class AgentLoop:
                     pending_queue_available=pending_queue is not None and session is not None,
                     session_metadata=session_metadata,
                     message_metadata=metadata,
+                    allow_goal_continuation=allow_goal_continuation,
                 ),
             ))
         finally:
@@ -1313,9 +1324,12 @@ class AgentLoop:
             logger.warning("Max iterations ({}) reached", self.max_iterations)
             should_stream = turn_continuation.should_stream_budget_response(
                 stop_reason=result.stop_reason,
-                pending_queue_available=pending_queue is not None and session is not None,
+                pending_queue_available=(
+                    pending_queue is not None and session is not None and not pending_queue.full()
+                ),
                 session_metadata=session_metadata,
                 message_metadata=metadata,
+                allow_goal_continuation=allow_goal_continuation,
             )
             # Push final content through stream so streaming channels (e.g. Feishu)
             # update the card instead of leaving it empty.
@@ -2402,6 +2416,13 @@ class AgentLoop:
                 ctx.on_stream = None
                 ctx.on_stream_end = None
         previous_note_run = ctx.session.metadata.get("task_note", {}).get("run_id")
+        ctx.allow_goal_continuation = (
+            not sustained_goal_active(ctx.session.metadata)
+            or turn_continuation.should_autocontinue_sustained_goal(
+                ctx.session.metadata, message_metadata=ctx.msg.metadata,
+                user_message=ctx.msg.content,
+            )
+        )
         result = await self._run_agent_loop(
             ctx.initial_messages,
             on_progress=ctx.on_progress,
@@ -2422,6 +2443,8 @@ class AgentLoop:
             selected_context=ctx.selected_context,
             model=ctx.model,
             provider=ctx.provider,
+            user_message=ctx.msg.content,
+            allow_goal_continuation=ctx.allow_goal_continuation,
         )
         final_content, tools_used, all_msgs, stop_reason, had_injections = result
         ctx.final_content = final_content

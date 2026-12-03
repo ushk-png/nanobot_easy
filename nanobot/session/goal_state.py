@@ -8,6 +8,7 @@ for older sessions. Callers use ``goal_state_runtime_lines``, ``goal_state_ws_bl
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Mapping, MutableMapping
 
 from nanobot.session.manager import SessionManager
@@ -116,10 +117,10 @@ def sustained_goal_waits_for_user(metadata: Mapping[str, Any] | None) -> bool:
     goal = parse_goal_state(goal_state_raw(metadata))
     if not isinstance(goal, dict) or goal.get("status") != "active":
         return False
-    if goal.get("user_approval_received") is True:
-        return False
     if goal.get("requires_user_approval") is True:
         return True
+    if goal.get("user_approval_received") is True:
+        return False
     objective = str(goal.get("objective") or "").casefold()
     if not objective:
         return False
@@ -147,7 +148,7 @@ def objective_requires_user_approval(objective: str) -> bool:
     return any(marker.casefold() in text for marker in _STAGED_WORK_MARKERS)
 
 
-def message_confirms_sustained_goal(message: str) -> bool:
+def message_confirms_sustained_goal(message: str, *, objective: str = "") -> bool:
     """Return true when a user message is an explicit proceed/approval reply."""
     text = " ".join(str(message or "").casefold().split())
     if not text:
@@ -171,7 +172,12 @@ def message_confirms_sustained_goal(message: str) -> bool:
     }
     if text in exact:
         return True
-    return text.endswith("를 수행해줘") or text.endswith("을 수행해줘")
+    # A custom proceed phrase must be named by this goal, not inferred from
+    # an unrelated imperative such as "별도 로그 검사를 수행해줘".
+    return bool(
+        text.endswith(("를 수행해줘", "을 수행해줘"))
+        and re.search(r"(?<!\w)" + re.escape(text), " ".join(objective.casefold().split()))
+    )
 
 
 def mark_sustained_goal_user_approval(
@@ -184,12 +190,14 @@ def mark_sustained_goal_user_approval(
     structural: automatic continuation is blocked before approval and allowed
     again after an explicit proceed reply.
     """
-    if metadata is None or not message_confirms_sustained_goal(message):
+    if metadata is None:
         return False
     goal = parse_goal_state(goal_state_raw(metadata))
     if not isinstance(goal, dict) or goal.get("status") != "active":
         return False
-    if goal.get("user_approval_received") is True:
+    if not message_confirms_sustained_goal(
+        message, objective=str(goal.get("objective") or ""),
+    ):
         return False
     if not sustained_goal_waits_for_user(metadata):
         return False

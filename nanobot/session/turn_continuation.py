@@ -8,13 +8,16 @@ continuation is allowed and, when it is, queue the next turn directly.
 from __future__ import annotations
 
 import dataclasses
+from asyncio import QueueFull
 from typing import Any, Mapping, MutableMapping
 
 from loguru import logger
 
 from nanobot.session.goal_state import (
+    goal_state_raw,
     goal_state_runtime_lines,
     message_confirms_sustained_goal,
+    parse_goal_state,
     sustained_goal_active,
     sustained_goal_turn,
     sustained_goal_waits_for_user,
@@ -69,6 +72,7 @@ def should_stream_budget_response(
     pending_queue_available: bool,
     session_metadata: Mapping[str, Any] | None,
     message_metadata: Mapping[str, Any] | None = None,
+    allow_goal_continuation: bool = True,
 ) -> bool:
     """Return whether the budget-boundary response should be sent to the user."""
     if stop_reason != "max_iterations":
@@ -77,6 +81,7 @@ def should_stream_budget_response(
         pending_queue_available=pending_queue_available,
         session_metadata=session_metadata,
         message_metadata=message_metadata,
+        allow_goal_continuation=allow_goal_continuation,
     )
 
 
@@ -85,6 +90,7 @@ def should_finalize_on_max_iterations(
     pending_queue_available: bool,
     session_metadata: Mapping[str, Any] | None,
     message_metadata: Mapping[str, Any] | None = None,
+    allow_goal_continuation: bool = True,
 ) -> bool:
     """Return whether a max-iteration boundary should produce a final response.
 
@@ -93,7 +99,8 @@ def should_finalize_on_max_iterations(
     queued continuation slice owns the eventual user-visible response.
     """
     return not (
-        pending_queue_available
+        allow_goal_continuation
+        and pending_queue_available
         and _goal_continuation_available(
             session_metadata,
             message_metadata=message_metadata,
@@ -134,12 +141,16 @@ def should_autocontinue_sustained_goal(
         return True
     if str((message_metadata or {}).get("original_command") or "").strip() == "/goal":
         return True
-    return message_confirms_sustained_goal(user_message or "")
+    goal = parse_goal_state(goal_state_raw(session_metadata)) or {}
+    return message_confirms_sustained_goal(
+        user_message or "", objective=str(goal.get("objective") or ""),
+    )
 
 
 async def maybe_continue_turn(ctx: Any) -> bool:
     """Queue an internal continuation for *ctx* when policy allows it."""
-    if ctx.session is None or ctx.pending_queue is None:
+    if (ctx.session is None or ctx.pending_queue is None
+            or not getattr(ctx, "allow_goal_continuation", True)):
         return False
     if not _continuation_available(
         stop_reason=ctx.stop_reason,
@@ -155,23 +166,25 @@ async def maybe_continue_turn(ctx: Any) -> bool:
     )
     content = _goal_continuation_prompt(ctx.session.metadata)
     messages = _strip_terminal_assistant(ctx.all_messages, ctx.final_content)
-    _increment_goal_continuation_round(ctx.session.metadata)
-
-    logger.info("Turn budget reached; scheduling internal continuation")
-    ctx.msg.metadata[INTERNAL_CONTINUATION_PENDING_META] = True
-    ctx.final_content = ""
-    ctx.all_messages = messages
-    ctx.suppress_response = True
-    await ctx.pending_queue.put(
-        dataclasses.replace(
+    try:
+        ctx.pending_queue.put_nowait(dataclasses.replace(
             ctx.msg,
             sender_id=_GOAL_CONTINUATION_SENDER,
             content=content,
             media=[],
             metadata=metadata,
             session_key_override=ctx.session_key,
-        )
-    )
+        ))
+    except QueueFull:
+        # This turn owns queue cleanup; waiting for space here would deadlock.
+        logger.info("Continuation queue full; preserving the budget response")
+        return False
+    _increment_goal_continuation_round(ctx.session.metadata)
+    logger.info("Turn budget reached; scheduling internal continuation")
+    ctx.msg.metadata[INTERNAL_CONTINUATION_PENDING_META] = True
+    ctx.final_content = ""
+    ctx.all_messages = messages
+    ctx.suppress_response = True
     return True
 
 
