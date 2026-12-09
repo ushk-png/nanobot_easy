@@ -1,5 +1,6 @@
 """Configuration loading utilities."""
 
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pydantic
+from filelock import FileLock
 from loguru import logger
 from pydantic import BaseModel
 
@@ -16,6 +18,21 @@ from nanobot.config.schema import Config, _resolve_tool_config_refs
 # Global variable to store current config path (for multi-instance support)
 _current_config_path: Path | None = None
 _schema_refs_ready = False
+
+
+class ConfigConflictError(RuntimeError):
+    """The config changed on disk after this copy was loaded."""
+
+
+def _read_config_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _revision(raw: bytes | None) -> bytes | None:
+    return hashlib.sha256(raw).digest() if raw is not None else None
 
 
 def set_config_path(path: Path) -> None:
@@ -49,10 +66,10 @@ def load_config(config_path: Path | None = None) -> Config:
     path = config_path or get_config_path()
 
     config = Config()
-    if path.exists():
+    raw = _read_config_bytes(path)
+    if raw is not None:
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+            data = json.loads(raw.decode("utf-8"))
             from nanobot.security.secrets import register_secrets
 
             register_secrets(data)
@@ -61,6 +78,7 @@ def load_config(config_path: Path | None = None) -> Config:
         except (json.JSONDecodeError, ValueError, pydantic.ValidationError) as e:
             raise ValueError(f"Failed to load config from {path}: {e}") from e
 
+    config._disk_revision = (path.resolve(), _revision(raw))
     _apply_ssrf_whitelist(config)
     _apply_credential_access(config, path)
     from nanobot.security.secrets import register_secrets
@@ -112,16 +130,24 @@ def save_config(config: Config, config_path: Path | None = None) -> None:
     if xai_settings:
         data.setdefault("providers", {})["xaiGrok"] = xai_settings
 
-    fd, temporary = tempfile.mkstemp(prefix=".config-", suffix=".json", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    resolved = path.resolve()
+    encoded = json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8")
+    with FileLock(str(resolved) + ".lock"):
+        previous = config._disk_revision
+        if previous is not None and previous[0] == resolved:
+            if previous[1] != _revision(_read_config_bytes(path)):
+                raise ConfigConflictError("Settings changed on disk. Reload settings and retry.")
+        fd, temporary = tempfile.mkstemp(prefix=".config-", suffix=".json", dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(encoded)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temporary, path)
+            config._disk_revision = (path.resolve(), _revision(encoded))
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
 
 _ENV_REF_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")

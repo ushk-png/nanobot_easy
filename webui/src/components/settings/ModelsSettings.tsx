@@ -15,8 +15,10 @@ import {
   OAUTH_CATALOG_PROVIDERS,
   recentModels,
   sameModel,
+  selectableModelProviders,
   savedModels,
 } from "@/components/settings/model-selection";
+import { connectionProblem } from "@/components/settings/provider-connection";
 import {
   modelPresetValue,
   normalizeContextWindowTokens,
@@ -93,12 +95,7 @@ export function ModelsSettings({
   const signingIn = providerSaving !== null && providerSaving === currentProvider?.name;
   const contextTokens = normalizeContextWindowTokens(settings.agent.context_window_tokens);
   const recent = recentModels(settings);
-  const selectableProviders = settings.providers.filter(
-    (provider, index, all) =>
-      provider.configured &&
-      provider.model_selectable !== false &&
-      all.findIndex((other) => other.name === provider.name) === index,
-  );
+  const selectableProviders = selectableModelProviders(settings);
 
   const [selected, setSelected] = useState<ModelRef | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -489,7 +486,7 @@ function GroupLabel({ children }: { children: ReactNode }) {
   );
 }
 
-function ModelOption({
+export function ModelOption({
   label,
   detail,
   checked,
@@ -533,15 +530,17 @@ function ModelOption({
 }
 
 /** Saved models of one provider, its fetched catalog when available, and a typed ID. */
-function ProviderModelList({
+export function ProviderModelList({
   token,
   settings,
   provider,
   renderOption,
+  allowCustomId = true,
 }: {
   token: string;
   settings: SettingsPayload;
   provider: ProviderRow;
+  allowCustomId?: boolean;
   renderOption: (ref: ModelRef) => ReactNode;
 }) {
   const { t } = useTranslation();
@@ -553,7 +552,7 @@ function ProviderModelList({
 
   const normalized = query.trim().toLowerCase();
   const canFetch = provider.auth_type !== "oauth" || OAUTH_CATALOG_PROVIDERS.has(provider.name);
-  const deferred = DEFERRED_MODEL_LIST_PROVIDERS.has(provider.name);
+  const deferred = allowCustomId && DEFERRED_MODEL_LIST_PROVIDERS.has(provider.name);
   const shouldFetch =
     canFetch && (!deferred || normalized.length >= DEFERRED_MODEL_LIST_QUERY_MIN_LENGTH);
 
@@ -581,14 +580,17 @@ function ProviderModelList({
   const saved = [currentModelRef(settings), ...savedModels(settings)]
     .filter((ref) => ref.provider === provider.name && ref.model)
     .map((ref) => ref.model);
-  // A gateway-sized catalog is only worth showing once the user searches it.
+  const waitForCatalogSearch = allowCustomId && payload?.catalog_kind === "catalog" && !normalized;
   const fetched =
-    payload?.status === "available" && (payload.catalog_kind !== "catalog" || normalized)
+    payload?.status === "available" && !waitForCatalogSearch
       ? payload.models.map((model) => model.id)
       : [];
   // Saved IDs come first, so a fetched model already saved under another prefix is dropped.
   const byKey = new Map<string, string>();
-  for (const id of [...saved, ...fetched]) {
+  const catalogKeys = new Set(fetched.map((id) => modelKey(provider.name, id)));
+  const includeSaved = allowCustomId || !canFetch || payload?.status === "unsupported";
+  const savedOptions = includeSaved ? saved : saved.filter((id) => catalogKeys.has(modelKey(provider.name, id)));
+  for (const id of [...savedOptions, ...fetched]) {
     const key = modelKey(provider.name, id);
     if (!byKey.has(key)) byKey.set(key, id);
   }
@@ -597,9 +599,12 @@ function ProviderModelList({
     .filter((id) => !normalized || id.toLowerCase().includes(normalized))
     .slice(0, MODEL_LIST_LIMIT);
   const typed = query.trim();
+  const searchLabel = allowCustomId
+    ? tx("settings.models.searchModels", "Search or type model ID")
+    : tx("thread.modelPicker.search", "Search models");
 
   let note: string | null = null;
-  if (!canFetch) {
+  if (!canFetch && allowCustomId) {
     note = tx(
       "settings.models.savedOnly",
       "Saved models are listed. Type a model ID to use another one.",
@@ -608,8 +613,11 @@ function ProviderModelList({
     note = tx("settings.models.loadingModels", "Loading models...");
   } else if (error || (payload && payload.status !== "available")) {
     note =
-      payload?.message || error || tx("settings.models.loadFailed", "Model list unavailable.");
-  } else if ((deferred && !shouldFetch) || (payload?.catalog_kind === "catalog" && !normalized)) {
+      (payload && connectionProblem(payload, t)) ||
+      payload?.message ||
+      error ||
+      tx("settings.models.loadFailed", "Model list unavailable.");
+  } else if ((deferred && !shouldFetch) || waitForCatalogSearch) {
     note = tx("settings.models.searchCatalog", "Search provider catalog to choose a model.");
   }
 
@@ -617,16 +625,20 @@ function ProviderModelList({
     <div className="pb-2 pl-6">
       <div role="radiogroup" aria-label={provider.label} className="max-h-[16rem] overflow-y-auto">
         {visible.map((id) => renderOption({ provider: provider.name, model: id }))}
-        {typed && !byKey.has(modelKey(provider.name, typed))
+        {allowCustomId && typed && !byKey.has(modelKey(provider.name, typed))
           ? renderOption({ provider: provider.name, model: typed })
           : null}
       </div>
+      {!allowCustomId && !visible.length && !note ? (
+        <p className="px-4 py-1 text-xs text-muted-foreground">{tx("thread.modelPicker.empty", "No models found")}</p>
+      ) : null}
       {note ? <p className="px-4 py-1 text-[11.5px] text-muted-foreground">{note}</p> : null}
       <div className="px-4 pt-1">
         <Input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={tx("settings.models.searchModels", "Search or type model ID")}
+          aria-label={searchLabel}
+          placeholder={searchLabel}
           className="h-8 rounded-full text-[12px]"
         />
       </div>

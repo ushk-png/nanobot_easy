@@ -2506,9 +2506,10 @@ async def test_multiplex_new_chat_roundtrip(bus: MagicMock) -> None:
             ready = json.loads(await client.recv())
             default_chat = ready["chat_id"]
 
-            await client.send(json.dumps({"type": "new_chat"}))
+            await client.send(json.dumps({"type": "new_chat", "request_id": "create-1"}))
             attached = json.loads(await client.recv())
             assert attached["event"] == "attached"
+            assert attached["request_id"] == "create-1"
             new_chat = attached["chat_id"]
             assert new_chat and new_chat != default_chat
 
@@ -2569,6 +2570,7 @@ async def test_fork_chat_copies_only_prefix_session_and_transcript(
         "webui-client",
         {
             "type": "fork_chat",
+            "request_id": "fork-1",
             "source_chat_id": "source",
             "before_user_index": 1,
             "title": "Fork: Old title",
@@ -2578,6 +2580,7 @@ async def test_fork_chat_copies_only_prefix_session_and_transcript(
     sent = [json.loads(call.args[0]) for call in conn.send.await_args_list]
     attached = next(item for item in sent if item["event"] == "attached")
     fork_id = attached["chat_id"]
+    assert attached["request_id"] == "fork-1"
     saved = sessions.read_session_file(f"websocket:{fork_id}")
     assert [m["content"] for m in saved["messages"]] == ["round1", "answer1"]
     assert saved["metadata"]["title"] == "Fork: Old title"

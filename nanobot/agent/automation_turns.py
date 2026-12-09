@@ -103,7 +103,11 @@ class AutomationTurnCoordinator:
                 msg,
                 session_key_override=session_key,
             )
-        self.deferred_queues.setdefault(session_key, []).append(pending_msg)
+        queue = self.deferred_queues.setdefault(session_key, [])
+        if len(queue) >= 64:
+            self.complete(msg, error=AutomationTurnError("Too many pending automation turns."))
+            return True
+        queue.append(pending_msg)
         return True
 
     def complete(

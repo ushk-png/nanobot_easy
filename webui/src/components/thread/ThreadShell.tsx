@@ -3,6 +3,8 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { FilePreviewPanel } from "@/components/FilePreviewPanel";
+import { selectableModelProviders } from "@/components/settings/model-selection";
+import { ChatModelPicker } from "@/components/thread/ChatModelPicker";
 import { HomeHero } from "@/components/thread/HomeHero";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
 import { SessionInfoPopover } from "@/components/thread/SessionInfoPopover";
@@ -144,6 +146,7 @@ interface ThreadShellProps {
   onWorkspaceScopeChange?: (scope: WorkspaceScopePayload) => void;
   settingsSnapshot?: SettingsPayload | null;
   onOpenModelSettings?: () => void;
+  onModelApplied?: (settings: SettingsPayload) => void;
   onOpenApps?: () => void;
   onOpenTools?: () => void;
   onOpenSkills?: () => void;
@@ -300,6 +303,7 @@ export function ThreadShell({
   onWorkspaceScopeChange,
   settingsSnapshot = null,
   onOpenModelSettings,
+  onModelApplied,
   onOpenApps,
   onOpenTools,
   onOpenSkills,
@@ -338,6 +342,7 @@ export function ThreadShell({
     selectItems: installedMcpPresetsFromPayload,
   });
   const [settings, setSettings] = useState<SettingsPayload | null>(settingsSnapshot);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [heroGreetingKey, setHeroGreetingKey] = useState(randomHeroGreetingKey);
   const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
   const [scrollToLatestUserPromptSignal, setScrollToLatestUserPromptSignal] = useState(0);
@@ -736,6 +741,10 @@ export function ThreadShell({
     [skills],
   );
 
+  const openModels = settings && selectableModelProviders(settings).length
+    ? () => setModelPickerOpen(true)
+    : onOpenModelSettings;
+
   const composer = (
     <>
       {streamError ? (
@@ -758,7 +767,7 @@ export function ThreadShell({
           modelProvider={modelBadge.provider}
           modelProviderLabel={modelBadge.providerLabel}
           modelNeedsSetup={modelBadge.needsSetup}
-          onModelBadgeClick={modelBadge.needsSetup ? onOpenModelSettings : undefined}
+          onModelBadgeClick={openModels}
           variant={showHeroComposer ? "hero" : "thread"}
           slashCommands={slashCommands}
           cliApps={cliApps}
@@ -788,11 +797,11 @@ export function ThreadShell({
               ? t("thread.composer.placeholderOpening")
               : t("thread.composer.placeholderHero")
           }
-          modelLabel={modelBadge.needsSetup ? modelBadgeLabel : null}
+          modelLabel={modelBadgeLabel}
           modelProvider={modelBadge.provider}
           modelProviderLabel={modelBadge.providerLabel}
           modelNeedsSetup={modelBadge.needsSetup}
-          onModelBadgeClick={modelBadge.needsSetup ? onOpenModelSettings : undefined}
+          onModelBadgeClick={openModels}
           variant="hero"
           slashCommands={slashCommands}
           cliApps={cliApps}
@@ -844,6 +853,19 @@ export function ThreadShell({
 
   return (
     <section ref={shellRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+      {modelPickerOpen && settings ? (
+        <ChatModelPicker
+          token={token}
+          settings={settings}
+          onClose={() => setModelPickerOpen(false)}
+          onOpenSettings={onOpenModelSettings}
+          onApplied={(next) => {
+            setSettings(next);
+            onModelApplied?.(next);
+            setModelPickerOpen(false);
+          }}
+        />
+      ) : null}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {!hideHeader ? (
           <ThreadHeader

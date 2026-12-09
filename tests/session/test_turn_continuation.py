@@ -150,7 +150,42 @@ def test_active_goal_does_not_autocontinue_over_fresh_status_question():
     ) is False
 
 
-def test_active_goal_autocontinues_after_explicit_proceed_reply():
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queue_full", [False, True])
+async def test_continuation_refusal_preserves_response_and_pending_messages(queue_full):
+    pending = asyncio.Queue(maxsize=1)
+    original = InboundMessage(channel="cli", sender_id="u", chat_id="x", content="new request")
+    if queue_full:
+        pending.put_nowait(original)
+    meta = {GOAL_STATE_KEY: {"status": "active", "objective": "Finish migration."}}
+    messages = [{"role": "assistant", "content": "budget response"}]
+    ctx = SimpleNamespace(
+        session=SimpleNamespace(metadata=meta), msg=original, session_key="cli:x",
+        pending_queue=pending, stop_reason="max_iterations", final_content="budget response",
+        all_messages=messages, suppress_response=False,
+        allow_goal_continuation=queue_full,
+    )
+    assert not await asyncio.wait_for(maybe_continue_turn(ctx), timeout=1)
+    assert ctx.final_content == "budget response"
+    assert ctx.all_messages is messages
+    assert not ctx.suppress_response
+    assert not internal_continuation_pending(original.metadata)
+    assert "_sustained_goal_continuation_rounds" not in meta
+    if queue_full:
+        assert pending.get_nowait() is original
+    else:
+        assert pending.empty()
+    assert should_finalize_on_max_iterations(
+        pending_queue_available=True, session_metadata=meta, allow_goal_continuation=False,
+    )
+    assert should_stream_budget_response(
+        stop_reason="max_iterations", pending_queue_available=True,
+        session_metadata=meta, allow_goal_continuation=False,
+    )
+
+
+@pytest.mark.parametrize("reply", ["진행해줘", "start the goal"])
+def test_active_goal_autocontinues_after_explicit_proceed_reply(reply):
     meta = {
         GOAL_STATE_KEY: {
             "status": "active",
@@ -162,7 +197,7 @@ def test_active_goal_autocontinues_after_explicit_proceed_reply():
     assert should_autocontinue_sustained_goal(
         meta,
         message_metadata={},
-        user_message="진행해줘",
+        user_message=reply,
     ) is True
 
 

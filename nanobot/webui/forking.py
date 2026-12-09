@@ -72,16 +72,18 @@ async def handle_webui_fork_chat(channel: Any, connection: Any, envelope: Mappin
     """
     source_chat_id = envelope.get("source_chat_id")
     raw_index = envelope.get("before_user_index")
+    request_id = envelope.get("request_id")
+    correlation = {"request_id": request_id} if isinstance(request_id, str) else {}
     if not _valid_webui_chat_id(source_chat_id):
-        await channel._send_event(connection, "error", detail="invalid source_chat_id")
+        await channel._send_event(connection, "error", detail="invalid source_chat_id", **correlation)
         return
     if isinstance(raw_index, bool) or not isinstance(raw_index, int) or raw_index < 0:
-        await channel._send_event(connection, "error", detail="invalid before_user_index")
+        await channel._send_event(connection, "error", detail="invalid before_user_index", **correlation)
         return
 
     session_manager = channel.gateway.session_manager
     if session_manager is None:
-        await channel._send_event(connection, "error", detail="session_manager_unavailable")
+        await channel._send_event(connection, "error", detail="session_manager_unavailable", **correlation)
         return
 
     try:
@@ -92,17 +94,17 @@ async def handle_webui_fork_chat(channel: Any, connection: Any, envelope: Mappin
             title=envelope.get("title") if isinstance(envelope.get("title"), str) else None,
         )
         if forked is None:
-            await channel._send_event(connection, "error", detail="invalid fork source or index")
+            await channel._send_event(connection, "error", detail="invalid fork source or index", **correlation)
             return
         fork_id, fork_key = forked
     except Exception as exc:
         channel.logger.warning("fork_chat failed: {}", exc)
-        await channel._send_event(connection, "error", detail="fork_chat_failed")
+        await channel._send_event(connection, "error", detail="fork_chat_failed", **correlation)
         return
 
     scope = channel._workspaces.scope_for_session_key(fork_key)
     channel._attach(connection, fork_id)
-    await channel._send_event(connection, "attached", chat_id=fork_id)
+    await channel._send_event(connection, "attached", chat_id=fork_id, **correlation)
     await channel._send_event(
         connection,
         "session_updated",

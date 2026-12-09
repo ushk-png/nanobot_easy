@@ -95,6 +95,9 @@ describe("onboarding wizard: xAI Grok sign-in", () => {
       fireEvent.click(screen.getByRole("button", { name: /finish sign-in/i }));
     });
 
+    const start = await screen.findByRole("button", { name: "Start chatting" });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
     await waitFor(() =>
       expect(updateSettings).toHaveBeenCalledWith("tok", {
         provider: "xai_grok",
@@ -106,6 +109,32 @@ describe("onboarding wizard: xAI Grok sign-in", () => {
     // The model-configurations endpoint rejects the built-in "default" name.
     expect(updateModelConfiguration).not.toHaveBeenCalled();
     expect(screen.queryByTestId("provider-oauth-dialog")).toBeNull();
+  });
+
+  it("preserves an available saved model and retries the selected model after a failed save", async () => {
+    const initial = settings(true, "model-b");
+    vi.mocked(fetchSettings).mockResolvedValue(initial);
+    vi.mocked(fetchProviderModels).mockResolvedValue({
+      status: "available", models: [{ id: "model-a" }, { id: "model-b" }],
+    } as never);
+    vi.mocked(updateSettings)
+      .mockRejectedValueOnce(new Error("Settings changed on disk"))
+      .mockResolvedValueOnce(settings(true, "model-a"));
+    const onDone = vi.fn();
+    render(<ClientProvider client={{} as never} token="tok">
+      <OnboardingWizardPage onDone={onDone} />
+    </ClientProvider>);
+    const picker = await screen.findByRole("combobox");
+    expect(picker).toHaveValue("model-b");
+    expect(updateSettings).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { value: "model-a" } });
+    const start = screen.getByRole("button", { name: "Start chatting" });
+    fireEvent.click(start);
+    await waitFor(() => expect(screen.getAllByText("Settings changed on disk").length).toBeGreaterThan(0));
+    expect(onDone).not.toHaveBeenCalled();
+    expect(picker).toHaveValue("model-a");
+    fireEvent.click(start);
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(settings(true, "model-a")));
   });
 
   it("leaves the configuration untouched when the sign-in dialog is cancelled", async () => {

@@ -257,6 +257,14 @@
       "exporting": "書き出しています..."
     },
     "byok": {
+      "apiKeyOptionalPlaceholder": "サーバーにキーを設定した場合のみ入力",
+      "apiBaseInvalid": "空白なしで完全なアドレスを入力してください。例: http://192.168.0.10:8000/v1",
+      "connectionChecking": "接続を確認中...",
+      "connectionOk": "接続済み · モデル {{total}} 件",
+      "connectionUnauthorized": "サーバーが API キーを拒否しました。そのサーバーに設定したキーを入力してください。",
+      "connectionUnreachable": "サーバーに接続できません。アドレスとポート、サーバーの起動、他のコンピューターからの接続許可を確認してください。",
+      "connectionNotFound": "このアドレスにはモデル一覧がありません。/v1 で終わるか確認してください。",
+      "connectionFailed": "サーバーからモデル一覧を取得できませんでした。",
       "description": "自分の provider キーを使います。Nanobot は現在の config から値を読み込み、設定済みの provider だけを一般設定で選択できます。",
       "configured": "設定済み",
       "notConfigured": "未設定",
@@ -813,7 +821,26 @@
     "closed": "切断済み",
     "error": "接続エラー"
   },
+  "messengerSetup": {
+    "quick": "よく使う設定",
+    "configure": "メッセンジャーを接続",
+    "appearance": "言語と外観",
+    "getToken": "{{name}} でトークンを取得",
+    "botToken": "ボットトークン",
+    "appToken": "アプリトークン",
+    "verify": "確認して保存",
+    "installAndVerify": "確認してサポートをインストールし保存",
+    "saved": "認証情報を確認し保存しました。ゲートウェイを再起動すると反映されます。",
+    "other": "チャンネルを有効にし、ログインまたはペアリングを完了してください。",
+    "optional": "メッセンジャーとツールを設定",
+    "start": "チャットを開始"
+  },
   "thread": {
+    "modelPicker": {
+      "scope": "すべてのチャットで、次の返信からこのモデルが既定になります。",
+      "search": "モデルを検索",
+      "empty": "モデルが見つかりません"
+    },
     "loadingConversation": "会話を読み込み中…",
     "empty": {
       "greetings": {

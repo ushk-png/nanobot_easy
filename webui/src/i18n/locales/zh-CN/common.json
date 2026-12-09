@@ -392,6 +392,14 @@
       "exporting": "正在导出..."
     },
     "byok": {
+      "apiKeyOptionalPlaceholder": "仅当服务器设置了密钥时填写",
+      "apiBaseInvalid": "请输入不含空格的完整地址，例如 http://192.168.0.10:8000/v1",
+      "connectionChecking": "正在检查连接...",
+      "connectionOk": "已连接 · {{total}} 个模型",
+      "connectionUnauthorized": "服务器拒绝了 API 密钥。请输入该服务器上设置的密钥。",
+      "connectionUnreachable": "无法连接服务器。请检查地址和端口、服务器是否运行，以及是否允许其他电脑访问。",
+      "connectionNotFound": "此地址没有模型列表。请确认地址以 /v1 结尾。",
+      "connectionFailed": "服务器没有返回模型列表。",
       "description": "自带服务商密钥。Nanobot 会从当前 config 读取这些值，只有已配置的服务商才能在通用设置里选择。",
       "configured": "已配置",
       "notConfigured": "未配置",
@@ -813,7 +821,26 @@
     "closed": "已断开",
     "error": "连接出错"
   },
+  "messengerSetup": {
+    "quick": "常用设置",
+    "configure": "连接聊天应用",
+    "appearance": "语言和外观",
+    "getToken": "从 {{name}} 获取令牌",
+    "botToken": "机器人令牌",
+    "appToken": "应用令牌",
+    "verify": "验证并保存",
+    "installAndVerify": "验证、安装支持组件并保存",
+    "saved": "凭据已验证并保存。重启网关后生效。",
+    "other": "启用频道后，请完成相应的登录或配对步骤。",
+    "optional": "设置聊天应用和工具",
+    "start": "开始聊天"
+  },
   "thread": {
+    "modelPicker": {
+      "scope": "更改后，所有聊天的后续回复都将默认使用此模型。",
+      "search": "搜索模型",
+      "empty": "未找到模型"
+    },
     "loadingConversation": "正在加载对话…",
     "empty": {
       "greetings": {

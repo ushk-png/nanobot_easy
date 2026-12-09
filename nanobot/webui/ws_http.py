@@ -24,6 +24,7 @@ from websockets.http11 import Request as WsRequest
 from websockets.http11 import Response
 
 from nanobot.command.builtin import builtin_command_palette
+from nanobot.config.loader import ConfigConflictError
 from nanobot.cron.session_turns import is_bound_cron_job
 from nanobot.cron.types import CronJob, CronSchedule
 from nanobot.triggers.local_types import LocalTrigger
@@ -268,7 +269,10 @@ class GatewayHTTPHandler:
             return self._handle_bootstrap(connection, request)
 
         # Settings routes (delegated)
-        response = await self.settings_routes.dispatch(connection, request, got)
+        try:
+            response = await self.settings_routes.dispatch(connection, request, got)
+        except ConfigConflictError as exc:
+            return _http_error(409, str(exc))
         if response is not None:
             return response
 

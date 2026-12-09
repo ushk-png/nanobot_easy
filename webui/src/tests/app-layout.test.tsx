@@ -463,9 +463,9 @@ describe("App layout", () => {
         agent: { ...payload.agent, has_api_key: false, resolved_provider: null },
         providers: configuredCodexProviders,
       },
-      "/api/settings/model-configurations/update?name=default&provider=openai_codex&model=openai%2Fgpt-4o": {
+      "/api/settings/update?model=openai-codex%2Fgpt-5.1-codex&provider=openai_codex": {
         ...payload,
-        agent: { ...payload.agent, has_api_key: false, resolved_provider: null },
+        agent: { ...payload.agent, model: "openai-codex/gpt-5.1-codex", provider: "openai_codex", resolved_provider: "openai_codex" },
         providers: configuredCodexProviders,
       },
       "/api/settings/provider-models?provider=openai_codex": {
@@ -499,7 +499,9 @@ describe("App layout", () => {
     // Real backend call, real response -- not a fake local-only toggle.
     await waitFor(() => expect(screen.getByText("연결됨")).toBeInTheDocument());
     expect(screen.getByText("me@example.com")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "다음" })).not.toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start chatting" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Start chatting" }));
+    expect(await screen.findByRole("button", { name: "gpt-5.1-codex" })).toBeInTheDocument();
   });
 
   it("lets a local backend be picked and shows its real model list after connecting", async () => {

@@ -90,6 +90,7 @@ export type StreamError =
 type ErrorHandler = (error: StreamError) => void;
 
 interface PendingNewChat {
+  requestId: string;
   resolve: (chatId: string) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -138,6 +139,7 @@ export class NanobotClient {
   /** Latest ``goal_state`` snapshot per ``chat_id`` (multi-session isolation). */
   private goalStateByChatId = new Map<string, GoalStateWsPayload>();
   private pendingNewChat: PendingNewChat | null = null;
+  private nextChatRequestId = 0;
   private pendingTranscriptions = new Map<string, PendingTranscription>();
   // Frames queued while the socket is not yet OPEN
   private sendQueue: Outbound[] = [];
@@ -287,10 +289,10 @@ export class NanobotClient {
     this.setStatus("connecting");
     const sock = this.socketFactory(this.currentUrl);
     this.socket = sock;
-    sock.onopen = () => this.handleOpen();
-    sock.onmessage = (ev) => this.handleMessage(ev);
-    sock.onerror = () => this.setStatus("error");
-    sock.onclose = (ev) => this.handleClose(ev);
+    sock.onopen = () => { if (this.socket === sock) this.handleOpen(); };
+    sock.onmessage = (ev) => { if (this.socket === sock) this.handleMessage(ev); };
+    sock.onerror = () => { if (this.socket === sock) this.setStatus("error"); };
+    sock.onclose = (ev) => { if (this.socket === sock) this.handleClose(ev); };
   }
 
   close(): void {
@@ -306,25 +308,16 @@ export class NanobotClient {
     } catch {
       // ignore
     }
-    this.setStatus("closed");
+    this.handleClose();
   }
 
   /** Ask the server to provision a new chat_id; resolves with the assigned id. */
   newChat(timeoutMs: number = 5_000, workspaceScope?: WorkspaceScopePayload | null): Promise<string> {
-    if (this.pendingNewChat) {
-      return Promise.reject(new Error("newChat already in flight"));
-    }
-    return new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingNewChat = null;
-        reject(new Error("newChat timed out"));
-      }, timeoutMs);
-      this.pendingNewChat = { resolve, reject, timer };
-      this.queueSend({
-        type: "new_chat",
-        ...(workspaceScope ? { workspace_scope: workspaceScope } : {}),
-      });
-    });
+    return this.requestChat({
+      type: "new_chat",
+      request_id: String(++this.nextChatRequestId),
+      ...(workspaceScope ? { workspace_scope: workspaceScope } : {}),
+    }, timeoutMs, "newChat");
   }
 
   transcribeAudio(
@@ -335,8 +328,7 @@ export class NanobotClient {
     const timeoutMs = options?.timeoutMs ?? 120_000;
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pendingTranscriptions.delete(requestId);
-        reject(new Error("transcription timed out"));
+        this.rejectTranscription(requestId, "transcription timed out");
       }, timeoutMs);
       this.pendingTranscriptions.set(requestId, { resolve, reject, timer });
       this.queueSend({
@@ -355,22 +347,41 @@ export class NanobotClient {
     title?: string,
     timeoutMs: number = 5_000,
   ): Promise<string> {
+    return this.requestChat({
+      type: "fork_chat",
+      request_id: String(++this.nextChatRequestId),
+      source_chat_id: sourceChatId,
+      before_user_index: beforeUserIndex,
+      ...(title?.trim() ? { title: title.trim() } : {}),
+    }, timeoutMs, "forkChat");
+  }
+
+  private requestChat(
+    frame: Extract<Outbound, { type: "new_chat" | "fork_chat" }>,
+    timeoutMs: number,
+    operation: string,
+  ): Promise<string> {
     if (this.pendingNewChat) {
       return Promise.reject(new Error("newChat already in flight"));
     }
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pendingNewChat = null;
-        reject(new Error("forkChat timed out"));
+        this.takePendingChat(frame.request_id)?.reject(new Error(`${operation} timed out`));
       }, timeoutMs);
-      this.pendingNewChat = { resolve, reject, timer };
-      this.queueSend({
-        type: "fork_chat",
-        source_chat_id: sourceChatId,
-        before_user_index: beforeUserIndex,
-        ...(title?.trim() ? { title: title.trim() } : {}),
-      });
+      this.pendingNewChat = { requestId: frame.request_id, resolve, reject, timer };
+      this.queueSend(frame);
     });
+  }
+
+  private takePendingChat(requestId: string | undefined): PendingNewChat | null {
+    const pending = this.pendingNewChat;
+    if (!pending || pending.requestId !== requestId) return null;
+    this.pendingNewChat = null;
+    clearTimeout(pending.timer);
+    this.sendQueue = this.sendQueue.filter((frame) => (
+      (frame.type !== "new_chat" && frame.type !== "fork_chat") || frame.request_id !== requestId
+    ));
+    return pending;
   }
 
   attach(chatId: string): void {
@@ -471,11 +482,7 @@ export class NanobotClient {
 
     if (parsed.event === "attached") {
       this.knownChats.add(parsed.chat_id);
-      if (this.pendingNewChat) {
-        clearTimeout(this.pendingNewChat.timer);
-        this.pendingNewChat.resolve(parsed.chat_id);
-        this.pendingNewChat = null;
-      }
+      this.takePendingChat(parsed.request_id)?.resolve(parsed.chat_id);
       this.dispatch(parsed.chat_id, parsed);
       return;
     }
@@ -506,19 +513,12 @@ export class NanobotClient {
         reason: parsed.reason,
         chatId: parsed.chat_id,
       });
-      if (this.pendingNewChat) {
-        clearTimeout(this.pendingNewChat.timer);
-        this.pendingNewChat.reject(new Error(`workspace_scope_rejected:${parsed.reason || ""}`));
-        this.pendingNewChat = null;
-      }
     }
 
-    if (parsed.event === "error" && this.pendingNewChat) {
-      clearTimeout(this.pendingNewChat.timer);
+    if (parsed.event === "error") {
       const detail = typeof parsed.detail === "string" ? parsed.detail : "server error";
       const reason = typeof parsed.reason === "string" && parsed.reason ? `:${parsed.reason}` : "";
-      this.pendingNewChat.reject(new Error(`${detail}${reason}`));
-      this.pendingNewChat = null;
+      this.takePendingChat(parsed.request_id)?.reject(new Error(`${detail}${reason}`));
     }
 
     const chatId = (parsed as { chat_id?: string }).chat_id;
@@ -573,11 +573,7 @@ export class NanobotClient {
 
   private handleClose(event?: { code?: number }): void {
     this.socket = null;
-    if (this.pendingNewChat) {
-      clearTimeout(this.pendingNewChat.timer);
-      this.pendingNewChat.reject(new Error("socket closed"));
-      this.pendingNewChat = null;
-    }
+    this.takePendingChat(this.pendingNewChat?.requestId)?.reject(new Error("socket closed"));
     this.rejectAllTranscriptions("socket closed");
     // Surface structured reasons *before* reconnect logic so the UI can
     // display the error even while the client transparently reconnects.
@@ -624,10 +620,12 @@ export class NanobotClient {
     if (!pending) return;
     clearTimeout(pending.timer);
     this.pendingTranscriptions.delete(requestId);
+    this.sendQueue = this.sendQueue.filter((frame) => frame.type !== "transcribe_audio" || frame.request_id !== requestId);
     pending.reject(new Error(detail));
   }
 
   private rejectAllTranscriptions(detail: string): void {
+    this.sendQueue = this.sendQueue.filter((frame) => frame.type !== "transcribe_audio");
     for (const [requestId, pending] of this.pendingTranscriptions) {
       clearTimeout(pending.timer);
       pending.reject(new Error(detail));

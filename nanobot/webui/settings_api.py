@@ -14,6 +14,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -489,6 +490,37 @@ def _extract_model_rows(body: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _validate_api_base(api_base: str) -> None:
+    """Reject addresses that would only fail later with an unclear network error."""
+    if "${" in api_base:
+        return
+    parts = urlsplit(api_base)
+    if (
+        any(char.isspace() for char in api_base)
+        or parts.scheme not in {"http", "https"}
+        or not parts.hostname
+    ):
+        raise WebUISettingsError("API base must be a full address like http://192.168.0.10:8000/v1")
+
+
+def _chat_rejects_credential(api_base: str, headers: dict[str, str]) -> bool:
+    """Some servers list models without a key but require one to chat.
+
+    An empty request is refused before any model runs, so asking costs nothing.
+    """
+    try:
+        response = httpx.post(
+            f"{api_base.rstrip('/')}/chat/completions",
+            headers=headers,
+            json={},
+            timeout=10.0,
+            follow_redirects=False,
+        )
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return False
+    return response.status_code in {401, 403}
+
+
 def provider_models_payload(query: QueryParams) -> dict[str, Any]:
     """Fetch an OpenAI-compatible provider's model list for Settings.
 
@@ -550,6 +582,16 @@ def provider_models_payload(query: QueryParams) -> dict[str, Any]:
             headers["X-Api-Key"] = api_key
         else:
             headers["Authorization"] = f"Bearer {api_key}"
+    # A server the user runs: send what chat requests send and check chat access too.
+    self_hosted = spec.backend == "openai_compat" and (spec.is_direct or spec.is_local)
+    if self_hosted:
+        headers.update(getattr(provider_config, "extra_headers", None) or {})
+    rejected = {
+        **base_payload,
+        "status": "not_configured",
+        "reason": "unauthorized",
+        "message": "The provider rejected the configured credential.",
+    }
 
     models_url = f"{api_base.rstrip('/')}/models"
     if spec.name == "minimax_anthropic" and not api_base.rstrip("/").endswith("/v1"):
@@ -567,22 +609,24 @@ def provider_models_payload(query: QueryParams) -> dict[str, Any]:
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status in {401, 403}:
-            return {
-                **base_payload,
-                "status": "not_configured",
-                "message": "The provider rejected the configured credential.",
-            }
+            return rejected
         return {
             **base_payload,
             "status": "error",
+            "reason": "not_found" if status == 404 else "http_error",
+            "http_status": status,
             "message": f"Model list request failed with HTTP {status}.",
         }
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
         return {
             **base_payload,
             "status": "error",
+            "reason": "bad_response" if isinstance(exc, ValueError) else "unreachable",
             "message": f"Could not load models: {exc}",
         }
+
+    if self_hosted and _chat_rejects_credential(api_base, headers):
+        return rejected
 
     return {
         **base_payload,
@@ -1281,6 +1325,8 @@ def update_provider_settings(query: QueryParams) -> dict[str, Any]:
         api_base = _query_first_alias(query, "api_base", "apiBase")
         api_base = (api_base or "").strip() or None
         if provider_config.api_base != api_base:
+            if api_base:
+                _validate_api_base(api_base)
             provider_config.api_base = api_base
             changed = True
 

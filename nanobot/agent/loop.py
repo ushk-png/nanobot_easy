@@ -69,6 +69,7 @@ from nanobot.session.goal_state import (
     goal_state_runtime_lines,
     mark_sustained_goal_user_approval,
     runner_wall_llm_timeout_s,
+    sustained_goal_active,
 )
 from nanobot.session.history_visibility import HIDDEN_HISTORY_META
 from nanobot.session.keys import UNIFIED_SESSION_KEY, session_key_for_channel
@@ -141,6 +142,7 @@ class TurnContext:
     all_messages: list[dict[str, Any]] = field(default_factory=list)
     stop_reason: str = ""
     had_injections: bool = False
+    allow_goal_continuation: bool = True
 
     user_persisted_early: bool = False
     save_skip: int = 0
@@ -431,6 +433,7 @@ class AgentLoop:
         self._mcp_stacks: dict[str, AsyncExitStack] = {}
         self._mcp_connecting = False
         self._active_tasks: dict[str, list[asyncio.Task]] = {}  # session_key -> tasks
+        self._dispatch_capacity = 64
         self._background_tasks: list[asyncio.Task] = []
         self._session_locks: dict[str, asyncio.Lock] = {}
         # Per-session pending queues for mid-turn message injection.
@@ -594,7 +597,7 @@ class AgentLoop:
         self.provider = provider
         self.model = model
         self.context_window_tokens = context_window_tokens
-        self.runner.provider = provider
+        self.runner = AgentRunner(provider)
         self.subagents.set_provider(provider, model)
         self.consolidator.set_provider(provider, model, context_window_tokens)
         self._sync_replay_max_messages()
@@ -780,9 +783,40 @@ class AgentLoop:
     async def _publish_next_deferred_automation_turn(self, session_key: str) -> None:
         await publish_next_deferred_turn(
             deferred_queues=self._deferred_automation_turns,
-            publish_inbound=self.bus.publish_inbound,
+            publish_inbound=self._requeue_inbound,
             session_key=session_key,
         )
+
+    async def _reject_busy(self, msg: InboundMessage) -> None:
+        error = RuntimeError("Nanobot is busy. Please retry this message shortly.")
+        for _, coordinator in self._automation_turn_coordinators:
+            coordinator.complete(msg, error=error)
+        await self.bus.publish_outbound(OutboundMessage(
+            channel=msg.channel, chat_id=msg.chat_id, content=str(error), metadata=msg.metadata,
+        ))
+        # Close a visible run if the rejected inbound was its continuation.
+        if turn_continuation.internal_continuation_inbound(msg.metadata):
+            key = self._effective_session_key(msg)
+            await self._runtime_events().turn_completed(
+                channel=msg.channel, chat_id=msg.chat_id, session_key=key, metadata=msg.metadata,
+            )
+            await self._runtime_events().run_status_changed(msg, key, "idle")
+            self._runtime_events().clear_turn(key)
+
+    async def _requeue_inbound(self, msg: InboundMessage) -> None:
+        # /stop awaits dispatch cleanup inside the inbound consumer. Waiting
+        # there for the consumer to make space would deadlock.
+        try:
+            self.bus.inbound.put_nowait(msg)
+        except asyncio.QueueFull:
+            await self._reject_busy(msg)
+
+    def _forget_dispatch(self, task: asyncio.Task, key: str) -> None:
+        tasks = self._active_tasks.get(key)
+        if tasks is not None and task in tasks:
+            tasks.remove(task)
+            if not tasks:
+                self._active_tasks.pop(key, None)
 
     def _memory_scope_for_message(self, msg: InboundMessage) -> MemoryScope:
         metadata = msg.metadata if isinstance(msg.metadata, dict) else {}
@@ -1087,6 +1121,7 @@ class AgentLoop:
         hooks: list[AgentHook] | None = None,
         tools: ToolRegistry | None = None,
         user_message: str | None = None,
+        allow_goal_continuation: bool | None = None,
         selected_context: Any | None = None,
         model: str | None = None,
         provider: LLMProvider | None = None,
@@ -1231,6 +1266,13 @@ class AgentLoop:
             )
 
         session_metadata = session.metadata if session is not None else None
+        if allow_goal_continuation is None:
+            allow_goal_continuation = (
+                not sustained_goal_active(session_metadata)
+                or turn_continuation.should_autocontinue_sustained_goal(
+                    session_metadata, message_metadata=metadata, user_message=user_message,
+                )
+            )
         # Only a reply that can reach the user is guarded. Subagent runs and
         # internal continuations share this loop but must not inherit it:
         # Genie-only behavior stays in the Genie config, not in this default.
@@ -1301,6 +1343,7 @@ class AgentLoop:
                     pending_queue_available=pending_queue is not None and session is not None,
                     session_metadata=session_metadata,
                     message_metadata=metadata,
+                    allow_goal_continuation=allow_goal_continuation,
                 ),
             ))
         finally:
@@ -1313,9 +1356,12 @@ class AgentLoop:
             logger.warning("Max iterations ({}) reached", self.max_iterations)
             should_stream = turn_continuation.should_stream_budget_response(
                 stop_reason=result.stop_reason,
-                pending_queue_available=pending_queue is not None and session is not None,
+                pending_queue_available=(
+                    pending_queue is not None and session is not None and not pending_queue.full()
+                ),
                 session_metadata=session_metadata,
                 message_metadata=metadata,
+                allow_goal_continuation=allow_goal_continuation,
             )
             # Push final content through stream so streaming channels (e.g. Feishu)
             # update the card instead of leaving it empty.
@@ -1379,6 +1425,14 @@ class AgentLoop:
                             break
                     if deferred:
                         continue
+                    at_capacity = sum(map(len, self._active_tasks.values())) >= self._dispatch_capacity
+                    pending_queue = self._pending_queues.get(effective_key)
+                    if at_capacity and (
+                        pending_queue is None
+                        or (pending_queue.full() and not self.commands.is_dispatchable_command(raw))
+                    ):
+                        await self._reject_busy(msg)
+                        continue
                     session_for_goal = self.sessions.get_or_create(effective_key)
                     if mark_sustained_goal_user_approval(session_for_goal.metadata, raw):
                         self.sessions.save(session_for_goal)
@@ -1426,13 +1480,13 @@ class AgentLoop:
                                 continue
                     # Compute the effective session key before dispatching
                     # This ensures /stop command can find tasks correctly when unified session is enabled
+                    if at_capacity:
+                        await self._reject_busy(msg)
+                        continue
                     task = asyncio.create_task(self._dispatch(msg))
                     self._active_tasks.setdefault(effective_key, []).append(task)
                     task.add_done_callback(
-                        lambda t, k=effective_key: self._active_tasks.get(k, [])
-                        and self._active_tasks[k].remove(t)
-                        if t in self._active_tasks.get(k, [])
-                        else None
+                        lambda t, k=effective_key: self._forget_dispatch(t, k)
                     )
                 except Exception:
                     # One message's inline handling must not end the loop (and the gateway with it).
@@ -1584,7 +1638,7 @@ class AgentLoop:
                             except asyncio.QueueEmpty:
                                 break
                             if self.sessions.is_current(dispatch_session):
-                                await self.bus.publish_inbound(item)
+                                await self._requeue_inbound(item)
                                 leftover += 1
                         if leftover:
                             logger.info(
@@ -2402,6 +2456,13 @@ class AgentLoop:
                 ctx.on_stream = None
                 ctx.on_stream_end = None
         previous_note_run = ctx.session.metadata.get("task_note", {}).get("run_id")
+        ctx.allow_goal_continuation = (
+            not sustained_goal_active(ctx.session.metadata)
+            or turn_continuation.should_autocontinue_sustained_goal(
+                ctx.session.metadata, message_metadata=ctx.msg.metadata,
+                user_message=ctx.msg.content,
+            )
+        )
         result = await self._run_agent_loop(
             ctx.initial_messages,
             on_progress=ctx.on_progress,
@@ -2422,6 +2483,8 @@ class AgentLoop:
             selected_context=ctx.selected_context,
             model=ctx.model,
             provider=ctx.provider,
+            user_message=ctx.msg.content,
+            allow_goal_continuation=ctx.allow_goal_continuation,
         )
         final_content, tools_used, all_msgs, stop_reason, had_injections = result
         ctx.final_content = final_content

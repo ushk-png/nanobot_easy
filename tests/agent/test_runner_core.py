@@ -679,3 +679,68 @@ async def test_runner_passes_reasoning_effort_to_provider():
     ))
 
     assert captured["reasoning_effort"] == "high"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout_source", ["spec", "env"])
+async def test_budget_finalization_times_out_without_losing_tool_results(monkeypatch, timeout_source):
+    from nanobot.agent.runner import AgentRunner, AgentRunSpec
+
+    cancelled = asyncio.Event()
+
+    async def chat_with_retry(*, tools, **kwargs):
+        if tools is not None:
+            return LLMResponse(content="working", tool_calls=[
+                ToolCallRequest(id="c1", name="list_dir", arguments={}),
+            ])
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    provider = MagicMock(spec=LLMProvider)
+    provider.chat_with_retry = chat_with_retry
+    tools = MagicMock()
+    tools.get_definitions.return_value = []
+    tools.execute = AsyncMock(return_value="preserved output")
+    monkeypatch.setenv("NANOBOT_LLM_TIMEOUT_S", "0.02" if timeout_source == "env" else "30")
+    result = await asyncio.wait_for(AgentRunner(provider).run(AgentRunSpec(
+        initial_messages=[{"role": "user", "content": "list files"}], tools=tools,
+        model="test-model", max_iterations=1, max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
+        llm_timeout_s=0.02 if timeout_source == "spec" else None,
+    )), timeout=1)
+    assert cancelled.is_set()
+    assert result.stop_reason == "max_iterations"
+    assert "maximum number" in result.final_content
+    assert any(m.get("content") == "preserved output" for m in result.messages)
+
+
+@pytest.mark.asyncio
+async def test_no_tools_request_preserves_disabled_timeout_and_cancellation(monkeypatch):
+    from nanobot.agent.runner import AgentRunner, AgentRunSpec
+
+    monkeypatch.setenv("NANOBOT_LLM_TIMEOUT_S", "0.001")
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def chat_with_retry(**kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    provider = MagicMock(spec=LLMProvider)
+    provider.chat_with_retry = chat_with_retry
+    spec = AgentRunSpec(initial_messages=[], tools=MagicMock(), model="test-model",
+                        max_iterations=1, max_tool_result_chars=100, llm_timeout_s=0)
+    task = asyncio.create_task(AgentRunner(provider)._request_no_tools(spec, []))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.sleep(0.02)
+        assert not task.done()
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert cancelled.is_set()

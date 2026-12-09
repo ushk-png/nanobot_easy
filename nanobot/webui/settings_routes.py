@@ -18,13 +18,14 @@ from websockets.http11 import Response
 
 from nanobot.agent.tools.mcp import request_mcp_reload
 from nanobot.bus.queue import MessageBus
-from nanobot.config.loader import load_config
+from nanobot.config.loader import ConfigConflictError, load_config
 from nanobot.optional_features import OptionalFeatureError
 from nanobot.webui.cli_apps_api import cli_apps_action, cli_apps_payload
 from nanobot.webui.http_utils import case_insensitive_header
 from nanobot.webui.http_utils import is_local_browser_request as _is_local_browser_request
 from nanobot.webui.http_utils import query_first as _query_first
 from nanobot.webui.mcp_presets_api import mcp_presets_settings_action
+from nanobot.webui.messenger_setup import verified_credentials
 from nanobot.webui.nanobot_features_api import nanobot_features_action, nanobot_features_payload
 from nanobot.webui.settings_api import (
     WebUISettingsError,
@@ -466,13 +467,21 @@ class WebUISettingsRouter:
         if not self._authorized(request):
             return self._unauthorized()
         try:
+            options = {}
+            raw = case_insensitive_header(request.headers, "X-Nanobot-Messenger-Credentials")
+            if raw and action == "enable":
+                name = _query_first(self._query(request), "name") or ""
+                options["credentials"] = await asyncio.to_thread(verified_credentials, name, raw)
             payload = await asyncio.to_thread(
                 nanobot_features_action,
                 action,
                 self._query(request),
                 allow_install=action != "enable"
                 or self._allow_feature_package_install(connection, request),
+                **options,
             )
+        except ConfigConflictError:
+            raise
         except OptionalFeatureError as e:
             return self._error_response(e.status, e.message)
         except Exception as e:
@@ -505,6 +514,8 @@ class WebUISettingsRouter:
                 self._parse_mcp_settings_query(request),
                 reload_mcp=lambda: request_mcp_reload(self.bus),
             )
+        except ConfigConflictError:
+            raise
         except Exception as e:
             status = getattr(e, "status", 500)
             message = getattr(e, "message", str(e))

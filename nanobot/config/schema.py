@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from pydantic import AliasChoices, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 from nanobot.config_base import Base
@@ -629,6 +629,8 @@ class ToolsConfig(Base):
 
 class Config(BaseSettings):
     """Root configuration for nanobot."""
+
+    _disk_revision: tuple[Path, bytes | None] | None = PrivateAttr(default=None)
 
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
     student_mode: StudentModeConfig = Field(

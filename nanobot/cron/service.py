@@ -165,7 +165,8 @@ class CronService:
         self._store: CronStore | None = None
         self._timer_task: asyncio.Task | None = None
         self._running = False
-        self._timer_active = False
+        self._scheduled_jobs: dict[str, asyncio.Task[None]] = {}
+        self._executing_jobs: set[str] = set()
         self.max_sleep_ms = max_sleep_ms
 
     def _is_unbound_agent_job(self, job: CronJob) -> bool:
@@ -309,7 +310,7 @@ class CronService:
                 return None
         return jobs, version
 
-    def _merge_action(self):
+    def _merge_action(self, *, persist: bool = False):
         if not self._action_path.exists():
             return
 
@@ -321,7 +322,7 @@ class CronService:
 
         def _del(params: dict):
             if job_id := params.get("job_id"):
-                jobs_map.pop(job_id)
+                jobs_map.pop(job_id, None)
 
         with self._lock:
             with open(self._action_path, "r", encoding="utf-8") as f:
@@ -341,26 +342,22 @@ class CronService:
                         logger.exception("load action line error")
                         continue
             self._store.jobs = list(jobs_map.values())
-            if self._running and changed:
+            if (self._running or persist) and changed:
                 # Save first, then clear the log: if the save fails the actions are still on
                 # disk and are merged again, instead of being lost with the cleared log.
                 self._save_store()
                 self._action_path.write_text("", encoding="utf-8")
         return
 
-    def _load_store(self) -> CronStore | None:
+    def _load_store(self, *, persist_actions: bool = False) -> CronStore | None:
         """Load jobs from disk. Reloads automatically if file was modified externally.
         - Reload every time because it needs to merge operations on the jobs object from other instances.
-        - During _on_timer execution, return the existing store to prevent concurrent
-          _load_store calls (e.g. from list_jobs polling) from replacing it mid-execution.
         - When the on-disk store exists but is unreadable: keep using the
           previous in-memory ``self._store`` if we already have one (so a
           transient corruption does not drop live jobs); only the very first
           load (during ``start``) can return ``None`` to signal an unrecoverable
           state to the caller.
         """
-        if self._timer_active and self._store:
-            return self._store
         loaded = self._load_jobs()
         if loaded is None:
             # Corrupt store on disk.  Prefer the last good in-memory snapshot
@@ -371,13 +368,13 @@ class CronService:
             return None
         jobs, version = loaded
         self._store = CronStore(version=version, jobs=jobs)
-        self._merge_action()
+        self._merge_action(persist=persist_actions)
         if self._enforce_store_agent_bindings() and self._running:
             self._save_store()
 
         return self._store
 
-    def _require_store(self) -> CronStore:
+    def _require_store(self, *, persist_actions: bool = False) -> CronStore:
         """Return a usable store or raise a clear error.
 
         ``_load_store`` deliberately returns ``None`` when the first load sees
@@ -387,7 +384,7 @@ class CronService:
         ``AttributeError`` and, more importantly, prevents follow-up saves from
         treating a corrupt store as an empty one.
         """
-        store = self._load_store()
+        store = self._load_store(persist_actions=persist_actions)
         if store is None:
             raise RuntimeError(
                 f"cron store at {self.store_path} could not be loaded and was preserved "
@@ -525,6 +522,8 @@ class CronService:
         if self._timer_task:
             self._timer_task.cancel()
             self._timer_task = None
+        for task in self._scheduled_jobs.values():
+            task.cancel()
 
     def _recompute_next_runs(self) -> None:
         """Recompute next run times for all enabled jobs."""
@@ -559,18 +558,16 @@ class CronService:
         """Get the earliest next run time across all jobs."""
         if not self._store:
             return None
-        times = [j.state.next_run_at_ms for j in self._store.jobs
-                 if j.enabled and j.state.next_run_at_ms]
+        times = [
+            j.state.next_run_at_ms for j in self._store.jobs
+            if j.enabled and j.state.next_run_at_ms
+            and j.id not in self._executing_jobs and j.id not in self._scheduled_jobs
+        ]
         return min(times) if times else None
 
     def _arm_timer(self) -> None:
         """Schedule the next timer tick."""
-        if self._timer_active:
-            # A job callback runs inside the tick task, so cancelling it here would
-            # abort that job mid-run and let the replacement tick run it again.
-            # _on_timer re-arms after the tick, picking up any change made meanwhile.
-            return
-        if self._timer_task:
+        if self._timer_task and self._timer_task is not asyncio.current_task():
             self._timer_task.cancel()
 
         if not self._running:
@@ -586,11 +583,11 @@ class CronService:
         async def tick():
             await asyncio.sleep(delay_s)
             if self._running:
-                await self._on_timer()
+                await self._on_timer(wait_for_jobs=False)
 
         self._timer_task = asyncio.create_task(tick())
 
-    async def _on_timer(self) -> None:
+    async def _on_timer(self, *, wait_for_jobs: bool = True) -> None:
         """Handle timer tick - run due jobs."""
         self._load_store()
         # If a hot reload found a corrupt store on disk, ``self._store`` may
@@ -600,57 +597,69 @@ class CronService:
             self._arm_timer()
             return
 
-        self._timer_active = True
-        try:
-            now = _now_ms()
-            due_jobs = [
-                j for j in self._store.jobs
-                if j.enabled and j.state.next_run_at_ms and now >= j.state.next_run_at_ms
-            ]
+        now = _now_ms()
+        started = []
+        for job in self._store.jobs:
+            if (
+                job.enabled and job.state.next_run_at_ms and now >= job.state.next_run_at_ms
+                and job.id not in self._scheduled_jobs and job.id not in self._executing_jobs
+            ):
+                task = asyncio.create_task(self._run_due_job(job.id))
+                self._scheduled_jobs[job.id] = task
+                task.add_done_callback(lambda done, job_id=job.id: self._finish_due_job(job_id, done))
+                started.append(task)
+        self._arm_timer()
+        if wait_for_jobs and started:
+            await asyncio.gather(*started, return_exceptions=True)
 
-            for job in due_jobs:
-                await self._execute_job(job)
-
-            try:
-                self._save_store()
-            except OSError:
-                # Disk full or a permission error must not end the timer for good: the
-                # tick task is never awaited, so nothing would re-arm it until a restart.
-                logger.exception("Cron: failed to save the job store after a tick")
-        finally:
-            self._timer_active = False
-            self._arm_timer()
+    def _finish_due_job(self, job_id: str, task: asyncio.Task[None]) -> None:
+        self._scheduled_jobs.pop(job_id, None)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.opt(exception=error).error("Cron: failed to finish scheduled job {}", job_id)
+        self._arm_timer()
 
     async def _execute_job(self, job: CronJob) -> None:
         """Execute a single job."""
         start_ms = _now_ms()
+        started_enabled = job.enabled
+        started_schedule = job.schedule
+        started_due = job.state.next_run_at_ms
         logger.info("Cron: executing job '{}' ({})", job.name, job.id)
 
         try:
             if self.on_job:
                 await self.on_job(job)
 
-            job.state.last_status = "ok"
-            job.state.last_error = None
+            status = "ok"
+            error = None
             logger.info("Cron: job '{}' completed", job.name)
 
         except CronJobSkippedError as e:
-            job.state.last_status = "skipped"
-            job.state.last_error = str(e) or None
-            logger.warning("Cron: job '{}' skipped: {}", job.name, job.state.last_error or "")
+            status = "skipped"
+            error = str(e) or None
+            logger.warning("Cron: job '{}' skipped: {}", job.name, error or "")
         except asyncio.CancelledError as e:
             current = asyncio.current_task()
             if current is not None and current.cancelling():
                 raise
-            job.state.last_status = "error"
-            job.state.last_error = str(e) or e.__class__.__name__
+            status = "error"
+            error = str(e) or e.__class__.__name__
             logger.exception("Cron: job '{}' was cancelled", job.name)
         except Exception as e:
-            job.state.last_status = "error"
-            job.state.last_error = str(e)
+            status = "error"
+            error = str(e)
             logger.exception("Cron: job '{}' failed", job.name)
 
         end_ms = _now_ms()
+        # A separate writer may have removed, disabled or rescheduled this job
+        # during the callback. Attach the result to the latest definition.
+        store = self._require_store(persist_actions=True)
+        latest = next((row for row in store.jobs if row.id == job.id), None)
+        if latest is None:
+            return
+        job = latest
+        job.state.last_status = status
+        job.state.last_error = error
         job.state.last_run_at_ms = start_ms
         job.updated_at_ms = end_ms
 
@@ -662,16 +671,40 @@ class CronService:
         ))
         job.state.run_history = job.state.run_history[-self._MAX_RUN_HISTORY:]
 
+        if (
+            job.enabled != started_enabled
+            or job.schedule != started_schedule
+            or job.state.next_run_at_ms != started_due
+        ):
+            return
         # Handle one-shot jobs
         if job.schedule.kind == "at":
             if job.delete_after_run:
-                self._store.jobs = [j for j in self._store.jobs if j.id != job.id]
+                store.jobs = [j for j in store.jobs if j.id != job.id]
             else:
                 job.enabled = False
                 job.state.next_run_at_ms = None
-        else:
-            # Compute next run
+        elif job.enabled:
             job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms())
+
+    async def _run_due_job(self, job_id: str) -> None:
+        job = self.get_job(job_id)
+        if (
+            self._running and job is not None and job.enabled
+            and job.state.next_run_at_ms and job.state.next_run_at_ms <= _now_ms()
+        ):
+            if await self._run_once(job):
+                self._save_store()
+
+    async def _run_once(self, job: CronJob) -> bool:
+        if job.id in self._executing_jobs:
+            return False
+        self._executing_jobs.add(job.id)
+        try:
+            await self._execute_job(job)
+        finally:
+            self._executing_jobs.discard(job.id)
+        return True
 
     def _append_action(self, action: Literal["add", "del", "update"], params: dict):
         self.store_path.parent.mkdir(parents=True, exist_ok=True)
@@ -890,10 +923,8 @@ class CronService:
 
     async def run_job(self, job_id: str, force: bool = False) -> bool:
         """Manually run a job without disturbing the service's running state."""
-        was_running = self._running
-        self._running = True
+        store = self._require_store(persist_actions=True)
         try:
-            store = self._require_store()
             for job in store.jobs:
                 if job.id == job_id:
                     if self._is_unbound_agent_job(job):
@@ -902,13 +933,13 @@ class CronService:
                         return False
                     if not force and not job.enabled:
                         return False
-                    await self._execute_job(job)
+                    if not await self._run_once(job):
+                        return False
                     self._save_store()
                     return True
             return False
         finally:
-            self._running = was_running
-            if was_running:
+            if self._running:
                 self._arm_timer()
 
     def get_job(self, job_id: str) -> CronJob | None:

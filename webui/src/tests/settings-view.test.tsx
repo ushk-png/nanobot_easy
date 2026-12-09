@@ -528,6 +528,26 @@ describe("SettingsView Apps catalog", () => {
     expect(screen.queryByText("Loading Apps...")).not.toBeInTheDocument();
   });
 
+  it("opens the messenger catalog directly from the overview", async () => {
+    const telegram = {
+      name: "telegram", display_name: "Telegram", type: "channel", enabled: true,
+      installed: true, ready: true, status: "enabled", install_supported: true, requires_restart: true,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/settings") return jsonResponse(settingsPayload());
+      if (String(input) === "/api/settings/nanobot-features") return jsonResponse({
+        features: [telegram, { ...telegram, name: "websocket", display_name: "Websocket" }], enabled_count: 2,
+      });
+      return { ok: false, status: 404 } as Response;
+    }));
+    renderSettingsView({ initialSection: "overview" });
+    expect(await screen.findByRole("button", { name: /set up a messenger.*telegram/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /language and appearance/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /set up a messenger.*telegram/i }));
+    expect(await screen.findByRole("heading", { name: "Telegram" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Websocket" })).not.toBeInTheDocument();
+  });
+
   it("shows token activity on the overview", async () => {
     const payload: SettingsPayload = {
       ...settingsPayload(),
@@ -1335,5 +1355,77 @@ describe("management primitive adoption", () => {
     await waitFor(() => expect(screen.queryByText("Study helper")).not.toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledWith("/api/settings/agents/delete?name=Coach", expect.objectContaining({ credentials: "same-origin" }));
+  });
+});
+
+describe("custom provider setup", () => {
+  const customPayload = (apiBase: string | null): SettingsPayload => ({
+    ...settingsPayload(),
+    providers: [
+      ...settingsPayload().providers,
+      {
+        name: "custom",
+        label: "Custom",
+        configured: apiBase !== null,
+        auth_type: "api_key",
+        api_key_required: false,
+        api_key_hint: null,
+        api_base: apiBase,
+        default_api_base: null,
+      },
+    ],
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("needs a complete address before it can be saved", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    renderSettingsView({ initialSection: "models", initialSettings: customPayload(null) });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Custom/ }));
+    const address = screen.getByPlaceholderText("http://192.168.0.10:8000/v1");
+    const save = screen.getByRole("button", { name: "Save provider" });
+    fireEvent.change(screen.getByPlaceholderText("Only if the server has a key set"), {
+      target: { value: "key" },
+    });
+    expect(save).toBeDisabled();
+
+    fireEvent.change(address, { target: { value: "http://10.145 30.56:30001/v1" } });
+    expect(save).toBeDisabled();
+    expect(screen.getByText(/Enter the full address without spaces/)).toBeInTheDocument();
+
+    fireEvent.change(address, { target: { value: "http://10.145.30.56:30001/v1" } });
+    expect(save).toBeEnabled();
+    expect(screen.queryByText(/Enter the full address without spaces/)).not.toBeInTheDocument();
+  });
+
+  it("says why a saved server does not work", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        String(input).includes("provider-models")
+          ? Promise.resolve(
+              jsonResponse({
+                provider: "custom",
+                label: "Custom",
+                status: "not_configured",
+                reason: "unauthorized",
+                catalog_kind: "custom",
+                models: [],
+                model_count: 0,
+              }),
+            )
+          : new Promise<Response>(() => {}),
+      ),
+    );
+    renderSettingsView({
+      initialSection: "models",
+      initialSettings: customPayload("http://192.168.0.10:8000/v1"),
+    });
+
+    const rows = await screen.findAllByRole("button", { name: /^Custom.*192\.168\.0\.10/ });
+    fireEvent.click(rows[rows.length - 1]);
+
+    expect(await screen.findByText(/The server refused the API key/)).toBeInTheDocument();
   });
 });

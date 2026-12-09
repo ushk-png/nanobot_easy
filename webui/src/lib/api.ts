@@ -653,12 +653,14 @@ export async function enableNanobotFeature(
   token: string,
   name: string,
   base: string = "",
+  credentials?: Record<string, string>,
 ): Promise<NanobotFeaturesPayload> {
   const query = new URLSearchParams();
   query.set("name", name);
   return request<NanobotFeaturesPayload>(
     `${base}/api/settings/nanobot-features/enable?${query}`,
     token,
+    credentials ? { headers: { "X-Nanobot-Messenger-Credentials": JSON.stringify(credentials) } } : undefined,
   );
 }
 

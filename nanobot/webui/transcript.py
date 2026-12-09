@@ -19,8 +19,8 @@ from loguru import logger
 from nanobot.config.paths import get_webui_dir
 from nanobot.session.automation_turns import is_automation_kind
 from nanobot.session.history_visibility import is_hidden_history_message
-from nanobot.session.manager import SessionManager
 from nanobot.webui.metadata import WEBUI_MESSAGE_SOURCE_METADATA_KEY, WEBUI_TURN_METADATA_KEY
+from nanobot.webui.thread_paths import thread_path
 
 WEBUI_TRANSCRIPT_SCHEMA_VERSION = 3
 WEBUI_FORK_MARKER_EVENT = "fork_marker"
@@ -120,13 +120,11 @@ def _media_kind_from_name(name: str) -> str:
 
 
 def webui_transcript_path(session_key: str) -> Path:
-    stem = SessionManager.safe_key(session_key)
-    return get_webui_dir() / f"{stem}.jsonl"
+    return thread_path(get_webui_dir(), session_key, ".jsonl")
 
 
 def webui_transcript_segments_dir(session_key: str) -> Path:
-    stem = SessionManager.safe_key(session_key)
-    return get_webui_dir() / f"{stem}.segments"
+    return thread_path(get_webui_dir(), session_key, ".segments")
 
 
 def _webui_transcript_manifest_path(session_key: str) -> Path:
@@ -134,8 +132,7 @@ def _webui_transcript_manifest_path(session_key: str) -> Path:
 
 
 def _legacy_webui_thread_path(session_key: str) -> Path:
-    stem = SessionManager.safe_key(session_key)
-    return get_webui_dir() / f"{stem}.json"
+    return thread_path(get_webui_dir(), session_key, ".json")
 
 
 class _TranscriptTurnRef(NamedTuple):

@@ -23,11 +23,14 @@ def nanobot_features_action(
     query: QueryParams,
     *,
     allow_install: bool = True,
+    credentials: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     name = (query_first(query, "name") or "").strip()
     if not name:
         raise OptionalFeatureError("missing feature name")
     if action == "enable":
+        if credentials:
+            return enable_optional_feature(name, allow_install=allow_install, credentials=credentials)
         return enable_optional_feature(name, allow_install=allow_install)
     if action == "disable":
         if name == "websocket":

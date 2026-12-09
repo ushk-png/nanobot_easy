@@ -257,6 +257,14 @@
       "exporting": "Exportando..."
     },
     "byok": {
+      "apiKeyOptionalPlaceholder": "Solo si el servidor tiene una clave",
+      "apiBaseInvalid": "Introduce la dirección completa sin espacios, p. ej. http://192.168.0.10:8000/v1",
+      "connectionChecking": "Comprobando la conexión...",
+      "connectionOk": "Conectado · {{total}} modelos",
+      "connectionUnauthorized": "El servidor rechazó la clave API. Introduce la clave configurada en ese servidor.",
+      "connectionUnreachable": "No se puede acceder al servidor. Comprueba la dirección y el puerto, que esté en marcha y que acepte conexiones de otros equipos.",
+      "connectionNotFound": "No hay lista de modelos en esta dirección. Comprueba que termine en /v1.",
+      "connectionFailed": "El servidor no devolvió una lista de modelos.",
       "description": "Usa tus propias claves de proveedor. Nanobot lee estos valores desde la configuración actual, y solo los proveedores configurados se pueden elegir en General.",
       "configured": "Configurado",
       "notConfigured": "Sin configurar",
@@ -813,7 +821,26 @@
     "closed": "Desconectado",
     "error": "Error de conexión"
   },
+  "messengerSetup": {
+    "quick": "Ajustes frecuentes",
+    "configure": "Conectar una aplicación de chat",
+    "appearance": "Idioma y apariencia",
+    "getToken": "Obtener un token de {{name}}",
+    "botToken": "Token del bot",
+    "appToken": "Token de aplicación",
+    "verify": "Verificar y guardar",
+    "installAndVerify": "Verificar, instalar el complemento y guardar",
+    "saved": "Credenciales verificadas y guardadas. Reinicia la puerta de enlace para aplicarlas.",
+    "other": "Activa el canal y completa el inicio de sesión o el emparejamiento.",
+    "optional": "Configurar mensajería y herramientas",
+    "start": "Empezar a chatear"
+  },
   "thread": {
+    "modelPicker": {
+      "scope": "Cambia el modelo predeterminado para las próximas respuestas en todos los chats.",
+      "search": "Buscar modelos",
+      "empty": "No se encontraron modelos"
+    },
     "loadingConversation": "Cargando conversación…",
     "empty": {
       "greetings": {

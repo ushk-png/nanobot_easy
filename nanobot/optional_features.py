@@ -349,6 +349,7 @@ def optional_features_payload(
 def enable_optional_feature(
     name: str,
     *,
+    credentials: dict[str, str] | None = None,
     config_path: Path | None = None,
     allow_install: bool = True,
     runner: Any = run_install_command,
@@ -394,7 +395,19 @@ def enable_optional_feature(
                 f"Channel '{name}' is not importable after enable: {exc}",
                 status=500,
             ) from exc
-        enable_channel_config(config_path, name, channel_cls.default_config())
+        if credentials:
+            from nanobot.config.loader import load_config, save_config
+
+            config = load_config(config_path)
+            section = dict(getattr(config.channels, name, {}))
+            # Existing configs can use snake_case or JSON aliases.
+            for alias in credentials:
+                snake = "".join("_" + c.lower() if c.isupper() else c for c in alias)
+                section.pop(snake, None)
+            setattr(config.channels, name, {**section, **credentials, "enabled": True})
+            save_config(config, config_path)
+        else:
+            enable_channel_config(config_path, name, channel_cls.default_config())
         message = f"Enabled channel '{name}'"
     elif name in plugin_channels:
         enable_channel_config(config_path, name, plugin_channels[name].default_config())

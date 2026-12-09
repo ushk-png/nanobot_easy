@@ -1,3 +1,4 @@
+import { createModelConfiguration, updateSettings } from "@/lib/api";
 import type { ModelRef, SettingsPayload } from "@/lib/types";
 
 import { defaultPreset, editableDefaultProvider } from "@/components/settings/settings-helpers";
@@ -88,4 +89,20 @@ export function planModelSwitch(
     return { activate: base.name };
   }
   return { create: { ...ref, label: newConfigurationLabel(settings, ref) } };
+}
+
+export function selectableModelProviders(settings: SettingsPayload) {
+  return settings.providers.filter(
+    (provider, index, all) =>
+      provider.configured &&
+      provider.model_selectable !== false &&
+      all.findIndex((other) => other.name === provider.name) === index,
+  );
+}
+
+export function applyModelSelection(token: string, settings: SettingsPayload, ref: ModelRef) {
+  const plan = planModelSwitch(settings, ref);
+  return "activate" in plan
+    ? updateSettings(token, { modelPreset: plan.activate })
+    : createModelConfiguration(token, plan.create);
 }

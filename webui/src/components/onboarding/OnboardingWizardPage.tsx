@@ -14,9 +14,11 @@ import {
   fetchProviderModels,
 } from "@/lib/api";
 import type { SettingsPayload, NanobotFeatureInfo, NanobotFeaturesPayload } from "@/lib/types";
+import { MessengerConnection } from "@/components/settings/MessengerConnection";
 import { ProviderOAuthLoginDialog } from "@/components/settings/ProviderOAuthLoginDialog";
 import { useProviderOAuthFlow } from "@/hooks/useProviderOAuthFlow";
 import { isListedProvider } from "@/components/settings/settings-helpers";
+import { currentModelRef, modelKey, sameModel } from "@/components/settings/model-selection";
 import "./onboarding-wizard.css";
 
 // The "로컬 모델" card is a category, not one real provider — each local
@@ -39,7 +41,10 @@ const PROVIDER_MARK: Record<string, { icon: string; bg: string; fg: string }> = 
   ollama: { icon: "▣", bg: "#EFEAFB", fg: "#6D4FC4" },
 };
 
-export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
+export function OnboardingWizardPage({ onDone, onOpenSettings }: {
+  onDone: (settings: SettingsPayload) => void;
+  onOpenSettings?: (settings: SettingsPayload) => void;
+}) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
     t(key, { defaultValue: fallback, ...(values ?? {}) });
@@ -60,7 +65,8 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
   const [codexMode, setCodexMode] = useState(false);
   const [showLocalPicker, setShowLocalPicker] = useState(false);
   const [availableModels, setAvailableModels] = useState<{ id: string; label?: string }[]>([]);
-  const [modelsLoading, setModelsLoading] = useState(false);
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  const [catalogProvider, setCatalogProvider] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
 
   const [nanobotFeatures, setNanobotFeatures] = useState<NanobotFeaturesPayload | null>(null);
@@ -109,7 +115,7 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
     };
   }, [token]);
 
-  const providers = (settings?.providers ?? []).filter(isListedProvider);
+  const providers = (settings?.providers ?? []).filter((p) => isListedProvider(p) && p.model_selectable !== false);
   const primaryProviders = providers.filter((p) => PRIMARY_PROVIDERS.includes(p.name));
   // `providers` already dropped unlisted ones, so a missing row means "listed only if not hidden".
   const localBackends = LOCAL_BACKENDS.filter((b) =>
@@ -120,7 +126,7 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
   const effectiveProvider = providers.find((p) => p.name === effectiveProviderName) ?? null;
   const providerConfigured = Boolean(effectiveProvider?.configured);
 
-  const channels = (nanobotFeatures?.features ?? []).filter((f) => f.type === "channel");
+  const channels = (nanobotFeatures?.features ?? []).filter((f) => f.type === "channel" && f.name !== "websocket");
   const primaryChannelNames = ["telegram", "whatsapp", "slack"];
   const primaryChannels = channels.filter((c) => primaryChannelNames.includes(c.name));
   const selectedChannel = channels.find((c) => c.name === selectedChannelName) ?? null;
@@ -132,7 +138,7 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
     step > 3,
   ];
   const wireStat = [
-    providerConfigured ? (settings?.agent.model ?? selectedProvider?.label ?? "") : tx("onboarding.wire.notConnected", "연결 안 됨"),
+    providerConfigured ? (selectedModelId || effectiveProvider?.label || "") : tx("onboarding.wire.notConnected", "연결 안 됨"),
     anyChannelEnabled
       ? channels.find((c) => c.enabled)?.display_name ?? ""
       : tx("onboarding.wire.notConnected", "연결 안 됨"),
@@ -145,12 +151,11 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
   };
 
   const pickProvider = (name: string) => {
+    setError(null);
     setSelectedProviderName(name);
     setShowLocalPicker(false);
     setCodexMode(false);
     setApiKeyInput("");
-    setAvailableModels([]);
-    setSelectedModelId(null);
     const p = providers.find((x) => x.name === name);
     setApiBaseInput(p?.api_base ?? p?.default_api_base ?? "");
   };
@@ -162,10 +167,9 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
     pickLocalBackendInner(current);
   };
   const pickLocalBackendInner = (id: string) => {
+    setError(null);
     setSelectedProviderName(id);
     setApiKeyInput("");
-    setAvailableModels([]);
-    setSelectedModelId(null);
     const backend = LOCAL_BACKENDS.find((b) => b.id === id);
     const p = providers.find((x) => x.name === id);
     setApiBaseInput(p?.api_base || backend?.base || "");
@@ -181,107 +185,102 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
     setError(null);
   };
 
-  const loadModels = async (providerName: string) => {
-    setModelsLoading(true);
-    try {
-      const payload = await fetchProviderModels(token, providerName);
-      const models = payload.models.map((m) => ({ id: m.id, label: m.label ?? m.id }));
-      setAvailableModels(models);
-      if (models.length) {
-        setSelectedModelId(models[0].id);
-        if (settings) {
-          const defaultPresetName = settings.model_presets?.find((p) => p.is_default)?.name ?? "default";
-          await updateModelConfiguration(token, {
-            name: defaultPresetName,
-            provider: providerName,
-            model: models[0].id,
-          })
-            .then(setSettings)
-            .catch(() => undefined);
-        }
-      }
-    } catch {
-      setAvailableModels([]);
-    } finally {
-      setModelsLoading(false);
-    }
-  };
+  const current = settings ? currentModelRef(settings) : null;
+  const currentModel = current?.provider === effectiveProviderName ? current?.model : null;
+  const suggestedModel = effectiveProvider?.oauth_default_model;
+  const modelsLoading = providerConfigured && catalogProvider !== effectiveProviderName;
 
-  const pickModel = async (modelId: string) => {
-    setSelectedModelId(modelId);
-    if (!settings || !effectiveProvider) return;
-    const defaultPresetName = settings.model_presets?.find((p) => p.is_default)?.name ?? "default";
-    try {
-      const payload = await updateModelConfiguration(token, {
-        name: defaultPresetName,
-        provider: effectiveProvider.name,
-        model: modelId,
-      });
-      setSettings(payload);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+  useEffect(() => {
+    let cancelled = false;
+    setAvailableModels([]);
+    setSelectedModelId(null);
+    setCatalogProvider(null);
+    if (!effectiveProviderName || !providerConfigured) return;
+    const provider = effectiveProviderName;
+    async function load() {
+      let models: { id: string; label?: string }[] = [];
+      let catalogUnavailable = false;
+      try {
+        const payload = await fetchProviderModels(token, provider);
+        models = payload.models.map(({ id, label }) => ({ id, label: label ?? id }));
+        if (payload.status !== "available" && payload.status !== "unsupported") {
+          throw new Error(payload.message || tx("settings.models.loadFailed", "Model list unavailable."));
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+        catalogUnavailable = true;
+      }
+      if (cancelled) return;
+      const matches = (id?: string | null) => id && models.some(
+        (row) => modelKey(provider, row.id) === modelKey(provider, id),
+      );
+      let model = currentModel || "";
+      if (models.length && !matches(currentModel)) {
+        model = (matches(suggestedModel) && suggestedModel) || models[0].id;
+      } else if (!models.length && !catalogUnavailable && (!model || connectionRevision)) {
+        model = suggestedModel || model;
+      }
+      setAvailableModels(models);
+      setSelectedModelId(model);
+      setCatalogProvider(provider);
     }
-  };
+    void load();
+    return () => { cancelled = true; };
+    // Translation changes must not reset a model the user just picked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveProviderName, providerConfigured, currentModel, suggestedModel, connectionRevision, token]);
 
   const saveProvider = async () => {
     if (!effectiveProvider) return;
     setProviderBusy(true);
     setError(null);
     try {
-      const needsKey = effectiveProvider.api_key_required ?? true;
-      if (effectiveProvider.auth_type === "oauth") {
-        const payload = await providerOAuth.login(effectiveProvider.name, {
-          preopenWindow: effectiveProvider.oauth_login_mode === "authorization_url",
-        });
-        // null: the user closed the two-step sign-in dialog before finishing.
-        if (payload === null) return;
-        setSettings(payload);
-      } else {
-        const payload = await updateProviderSettings(token, {
-          provider: effectiveProvider.name,
-          apiKey: needsKey && apiKeyInput.trim() ? apiKeyInput.trim() : undefined,
-          apiBase: apiBaseInput.trim() ? apiBaseInput.trim() : undefined,
-        });
-        setSettings(payload);
-      }
-      if (settings) {
-        const defaultPresetName = settings.model_presets?.find((p) => p.is_default)?.name ?? "default";
-        // Providers that cannot list their models (xAI Grok) name the model to
-        // use; keeping the previous provider's model id would break the first chat.
-        const oauthDefaultModel = effectiveProvider.oauth_default_model;
-        if (oauthDefaultModel) {
-          const contextWindowTokens = effectiveProvider.oauth_default_context_window_tokens;
-          const selection = {
+      const payload = effectiveProvider.auth_type === "oauth"
+        ? await providerOAuth.login(effectiveProvider.name, {
+            preopenWindow: effectiveProvider.oauth_login_mode === "authorization_url",
+          })
+        : await updateProviderSettings(token, {
             provider: effectiveProvider.name,
-            model: oauthDefaultModel,
-            ...(contextWindowTokens ? { contextWindowTokens } : {}),
-          };
-          // The built-in "default" configuration is edited through the agent
-          // settings endpoint; the model-configurations endpoint rejects it.
-          const updated =
-            defaultPresetName === "default"
-              ? await updateSettings(token, selection)
-              : await updateModelConfiguration(token, { name: defaultPresetName, ...selection });
-          setSettings(updated);
-          setSelectedModelId(oauthDefaultModel);
-        } else {
-          await updateModelConfiguration(token, {
-            name: defaultPresetName,
-            provider: effectiveProvider.name,
-            model: settings.agent.model,
-          }).catch(() => undefined);
-        }
+            apiKey: apiKeyInput.trim() || undefined,
+            apiBase: apiBaseInput.trim() || undefined,
+          });
+      if (payload) {
+        setSettings(payload);
+        setApiKeyInput("");
+        setConnectionRevision((value) => value + 1);
       }
-      // Real connections need a real model name (this is what the user
-      // flagged as missing): after a successful connect, ask the provider
-      // what it actually has available and let the user pick from that.
-      await loadModels(effectiveProvider.name);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : tx("onboarding.step1.genericError", "연결에 실패했습니다. 다시 시도해주세요."),
-      );
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setProviderBusy(false);
+    }
+  };
+
+  const acceptModel = async (startChat: boolean) => {
+    const model = selectedModelId?.trim();
+    if (!settings || !effectiveProvider?.configured || !model || modelsLoading || providerBusy) return;
+    setProviderBusy(true);
+    setError(null);
+    try {
+      let saved = model === currentModel ? await fetchSettings(token) : settings;
+      const selection = { provider: effectiveProvider.name, model };
+      if (!sameModel(currentModelRef(saved), selection)) {
+        const name = saved.agent.model_preset || "default";
+        const context = model === suggestedModel && effectiveProvider.oauth_default_context_window_tokens;
+        const update = { ...selection, ...(context ? { contextWindowTokens: context } : {}) };
+        saved = name === "default"
+          ? await updateSettings(token, update)
+          : await updateModelConfiguration(token, { name, ...update });
+      }
+      if (!sameModel(currentModelRef(saved), selection) ||
+          !saved.providers.some((provider) => provider.name === selection.provider && provider.configured)) {
+        throw new Error(tx("settings.models.setupNeeded", "Setup required"));
+      }
+      setSettings(saved);
+      if (startChat) onDone(saved);
+      else goStep(2);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setProviderBusy(false);
     }
@@ -427,42 +426,45 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
 
           <main className="ne-main">
             {error ? (
-              <p className="ne-hint" style={{ color: "var(--ne-warn)" }}>{error}</p>
+              <p role="alert" className="ne-hint" style={{ color: "var(--ne-warn)" }}>{error}</p>
             ) : null}
             {step === 1 ? (
-              <StepModel
-                tx={tx}
-                primaryProviders={primaryProviders}
-                localBackends={localBackends}
-                selectedProviderName={selectedProviderName}
-                effectiveProvider={effectiveProvider}
-                onPick={pickProvider}
-                apiKeyInput={apiKeyInput}
-                setApiKeyInput={setApiKeyInput}
-                apiBaseInput={apiBaseInput}
-                setApiBaseInput={setApiBaseInput}
-                providerBusy={providerBusy}
-                onSave={saveProvider}
-                onOpenOther={() => setOtherModal("provider")}
-                onNext={() => goStep(2)}
-                providerConfigured={providerConfigured}
-                otherSelected={
-                  selectedProviderName
-                    ? !PRIMARY_PROVIDERS.includes(selectedProviderName) && !showLocalPicker
-                    : false
-                }
-                showLocalPicker={showLocalPicker}
-                onPickLocalCard={pickLocalCard}
-                onPickLocalBackend={pickLocalBackend}
-                codexMode={codexMode}
-                onStartCodex={startCodex}
-                onBackToApiKey={backToApiKey}
-                availableModels={availableModels}
-                modelsLoading={modelsLoading}
-                selectedModelId={selectedModelId}
-                onPickModel={pickModel}
-                error={error}
-              />
+              <fieldset disabled={providerBusy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                <StepModel
+                  tx={tx}
+                  primaryProviders={primaryProviders}
+                  localBackends={localBackends}
+                  selectedProviderName={selectedProviderName}
+                  effectiveProvider={effectiveProvider}
+                  onPick={pickProvider}
+                  apiKeyInput={apiKeyInput}
+                  setApiKeyInput={setApiKeyInput}
+                  apiBaseInput={apiBaseInput}
+                  setApiBaseInput={setApiBaseInput}
+                  providerBusy={providerBusy}
+                  onSave={saveProvider}
+                  onOpenOther={() => setOtherModal("provider")}
+                  onNext={() => void acceptModel(false)}
+                  onStartChat={() => void acceptModel(true)}
+                  providerConfigured={providerConfigured}
+                  otherSelected={
+                    selectedProviderName
+                      ? !PRIMARY_PROVIDERS.includes(selectedProviderName) && !showLocalPicker
+                      : false
+                  }
+                  showLocalPicker={showLocalPicker}
+                  onPickLocalCard={pickLocalCard}
+                  onPickLocalBackend={pickLocalBackend}
+                  codexMode={codexMode}
+                  onStartCodex={startCodex}
+                  onBackToApiKey={backToApiKey}
+                  availableModels={availableModels}
+                  modelsLoading={modelsLoading}
+                  selectedModelId={selectedModelId}
+                  onPickModel={setSelectedModelId}
+                  error={error}
+                />
+              </fieldset>
             ) : null}
             {step === 2 ? (
               <StepMessenger
@@ -473,6 +475,7 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
                 busyKey={featureBusyKey}
                 onPick={(name) => setSelectedChannelName(name)}
                 onToggle={toggleChannel}
+                onSaved={setNanobotFeatures}
                 onOpenOther={() => setOtherModal("channel")}
                 onPrev={() => goStep(1)}
                 onNext={() => goStep(3)}
@@ -501,8 +504,8 @@ export function OnboardingWizardPage({ onDone }: { onDone: () => void }) {
                 selectedChannelLabel={channels.find((c) => c.enabled)?.display_name}
                 toolsOnCount={toolsOnCount}
                 onPrev={() => goStep(3)}
-                onOpenSettings={onDone}
-                onStartChat={onDone}
+                onOpenSettings={() => settings && (onOpenSettings ?? onDone)(settings)}
+                onStartChat={() => settings && onDone(settings)}
               />
             ) : null}
           </main>
@@ -554,6 +557,7 @@ function StepModel({
   onSave,
   onOpenOther,
   onNext,
+  onStartChat,
   providerConfigured,
   otherSelected,
   showLocalPicker,
@@ -582,6 +586,7 @@ function StepModel({
   onSave: () => void;
   onOpenOther: () => void;
   onNext: () => void;
+  onStartChat: () => void;
   providerConfigured: boolean;
   otherSelected: boolean;
   showLocalPicker: boolean;
@@ -739,15 +744,6 @@ function StepModel({
               </button>
             ))}
           </div>
-          {providerConfigured ? (
-            <ModelPicker
-              tx={tx}
-              loading={modelsLoading}
-              models={availableModels}
-              selectedModelId={selectedModelId}
-              onPick={onPickModel}
-            />
-          ) : null}
         </div>
       ) : null}
 
@@ -783,20 +779,15 @@ function StepModel({
                 connectedLabel={p.label}
                 error={error}
               />
-              {providerConfigured ? (
-                <ModelPicker
-                  tx={tx}
-                  loading={modelsLoading}
-                  models={availableModels}
-                  selectedModelId={selectedModelId}
-                  onPick={onPickModel}
-                />
-              ) : null}
             </>
           )}
         </div>
       ) : null}
 
+      {providerConfigured ? (
+        <ModelPicker tx={tx} loading={modelsLoading} models={availableModels}
+          selectedModelId={selectedModelId} onPick={onPickModel} />
+      ) : null}
       <div className="ne-nav">
         {!providerConfigured ? (
           <span className="ne-nav-hint">
@@ -804,8 +795,12 @@ function StepModel({
           </span>
         ) : null}
         <div className="ne-spacer" />
-        <button type="button" className="ne-btn" onClick={onNext} disabled={!providerConfigured}>
-          {tx("onboarding.next", "다음")}
+        <button type="button" className="ne-linkbtn" onClick={onNext} disabled={!selectedModelId?.trim() || !providerConfigured || modelsLoading || providerBusy}>
+          {tx("messengerSetup.optional", "Set up messengers and tools")}
+        </button>
+        <button type="button" className="ne-btn" onClick={onStartChat}
+          disabled={!selectedModelId?.trim() || !providerConfigured || modelsLoading || providerBusy}>
+          {tx("messengerSetup.start", "Start chatting")}
         </button>
       </div>
     </>
@@ -891,7 +886,11 @@ function ModelPicker({
   if (loading) {
     return <p className="ne-hint" style={{ marginTop: 12 }}>{tx("onboarding.step1.loadingModels", "사용 가능한 모델을 확인하는 중…")}</p>;
   }
-  if (!models.length) return null;
+  if (!models.length) return (
+    <label className="ne-field">{tx("onboarding.step1.pickModel", "Model")}
+      <input value={selectedModelId ?? ""} onChange={(event) => onPick(event.target.value)} />
+    </label>
+  );
   return (
     <div className="ne-field">
       <label htmlFor="ne-model-picker">{tx("onboarding.step1.pickModel", "모델 선택")}</label>
@@ -911,6 +910,7 @@ function ModelPicker({
           color: "var(--ne-ink)",
         }}
       >
+        {selectedModelId && !models.some((m) => m.id === selectedModelId) ? <option>{selectedModelId}</option> : null}
         {models.map((m) => (
           <option key={m.id} value={m.id}>{m.label ?? m.id}</option>
         ))}
@@ -928,6 +928,7 @@ function StepMessenger({
   busyKey,
   onPick,
   onToggle,
+  onSaved,
   onOpenOther,
   onPrev,
   onNext,
@@ -940,6 +941,7 @@ function StepMessenger({
   busyKey: string | null;
   onPick: (name: string) => void;
   onToggle: (feature: NanobotFeatureInfo) => void;
+  onSaved: (payload: NanobotFeaturesPayload) => void;
   onOpenOther: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -947,6 +949,7 @@ function StepMessenger({
 }) {
   const c = selectedChannel;
   const skippedOrNone = !c;
+  const inlineSetup = c && ["slack", "telegram", "discord"].includes(c.name);
   return (
     <>
       <span className="ne-lbl ne-eyebrow">{tx("onboarding.step2.eyebrow", "2단계 — 메신저")}</span>
@@ -974,7 +977,7 @@ function StepMessenger({
                 <span>
                   <span className="ne-opt-t">{feature.display_name}</span>
                   <span className="ne-opt-d">
-                    {feature.enabled ? tx("onboarding.connected", "연결됨") : tx("onboarding.step2.notYet", "아직 연결 안 됨")}
+                    {feature.enabled ? tx("settings.values.enabled", "Enabled") : tx("onboarding.step2.notYet", "아직 연결 안 됨")}
                   </span>
                 </span>
               </button>
@@ -994,12 +997,13 @@ function StepMessenger({
       {c ? (
         <div className="ne-subpanel">
           <div className="ne-field">
-            <p className="ne-hint">
-              {tx(
-                "onboarding.step2.tokenNote",
-                "토큰이 필요한 메신저는 아직 이 화면에서 직접 입력할 수 없어요 — 연결 버튼을 누르면 채팅에서 마저 도와드립니다.",
-              )}
-            </p>
+            {inlineSetup ? <MessengerConnection key={c.name} feature={c} onSaved={onSaved} /> : (
+              <p className="ne-hint">
+                {tx("messengerSetup.other", "Enable the channel, then complete its sign-in or pairing procedure.")}
+                {c.name === "whatsapp" ? <code className="block">nanobot channels login whatsapp</code> : null}
+              </p>
+            )}
+            {(!inlineSetup || c.enabled) && (
             <button
               type="button"
               className="ne-btn"
@@ -1008,6 +1012,7 @@ function StepMessenger({
             >
               {c.enabled ? tx("onboarding.step2.disconnect", "연결 해제") : tx("onboarding.step2.connect", "연결")}
             </button>
+            )}
           </div>
         </div>
       ) : null}
@@ -1159,7 +1164,7 @@ function StepDone({
         <button type="button" className="ne-btn ne-ghost" onClick={onPrev}>{tx("onboarding.back", "이전")}</button>
         <div className="ne-spacer" />
         <button type="button" className="ne-btn ne-ghost" onClick={onOpenSettings}>{tx("onboarding.step4.moreSettings", "설정 더 보기")}</button>
-        <button type="button" className="ne-btn" onClick={onStartChat}>{tx("onboarding.step4.startChat", "대화 시작하기")}</button>
+        <button type="button" className="ne-btn" onClick={onStartChat}>{tx("messengerSetup.start", "대화 시작하기")}</button>
       </div>
     </>
   );
@@ -1225,7 +1230,7 @@ function OtherModal({
                 : (items as NanobotFeatureInfo[]).map((c) => (
                     <button key={c.name} type="button" className="ne-og-row" onClick={() => onPickChannel(c.name)}>
                       {c.display_name}
-                      <span className="ne-go">{c.enabled ? tx("onboarding.connected", "연결됨") : "→"}</span>
+                      <span className="ne-go">{c.enabled ? tx("settings.values.enabled", "Enabled") : "→"}</span>
                     </button>
                   ))
             ) : (

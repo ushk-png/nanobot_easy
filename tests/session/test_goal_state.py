@@ -201,6 +201,45 @@ def test_non_approval_question_does_not_reopen_sustained_goal():
     assert message_confirms_sustained_goal("왜 진행해야 해?") is False
 
 
+def test_unrelated_imperative_does_not_approve_waiting_goal():
+    meta = {GOAL_STATE_KEY: {
+        "status": "active", "objective": "Edit files after user approval.",
+        "requires_user_approval": True,
+    }}
+    assert not mark_sustained_goal_user_approval(meta, "별도 로그 검사를 수행해줘")
+    assert sustained_goal_waits_for_user(meta)
+    assert "user_approval_received" not in meta[GOAL_STATE_KEY]
+
+
+def test_custom_approval_phrase_must_belong_to_goal():
+    meta = {GOAL_STATE_KEY: {
+        "status": "active", "objective": "사용자가 2를 수행해줘라고 승인하면 진행한다.",
+        "requires_user_approval": True,
+    }}
+    assert not mark_sustained_goal_user_approval(meta, "3를 수행해줘")
+    assert mark_sustained_goal_user_approval(meta, "2를 수행해줘")
+
+
+def test_custom_approval_does_not_match_part_of_another_stage_number():
+    meta = {GOAL_STATE_KEY: {
+        "status": "active", "objective": "사용자가 12를 수행해줘라고 승인하면 진행한다.",
+        "requires_user_approval": True,
+    }}
+    assert not mark_sustained_goal_user_approval(meta, "2를 수행해줘")
+    assert sustained_goal_waits_for_user(meta)
+
+
+def test_new_explicit_gate_overrides_previous_approval():
+    meta = {GOAL_STATE_KEY: {
+        "status": "active", "objective": "Edit files after user approval.",
+        "requires_user_approval": True, "user_approval_received": True,
+    }}
+    assert sustained_goal_waits_for_user(meta)
+    assert "waiting for explicit user approval" in "\n".join(goal_state_runtime_lines(meta))
+    assert mark_sustained_goal_user_approval(meta, "진행해줘")
+    assert not sustained_goal_waits_for_user(meta)
+
+
 def test_goal_state_ws_blob_inactive_when_missing_or_completed():
     assert goal_state_ws_blob(None) == {"active": False}
     assert goal_state_ws_blob({}) == {"active": False}

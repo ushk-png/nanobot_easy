@@ -12,6 +12,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Self
 
+from loguru import logger
 from pydantic import Field, field_validator, model_validator
 from websockets.asyncio.server import ServerConnection, serve, unix_serve
 from websockets.exceptions import ConnectionClosed
@@ -166,13 +167,14 @@ def publish_runtime_model_update(
     model_preset: str | None,
 ) -> None:
     """Enqueue a runtime model snapshot for websocket subscribers (fan-out in-channel)."""
-    bus.outbound.put_nowait(
-        outbound_message_for_event(
+    try:
+        bus.outbound.put_nowait(outbound_message_for_event(
             channel="websocket",
             chat_id="*",
             event=RuntimeModelUpdatedEvent(model=model, model_preset=model_preset),
-        )
-    )
+        ))
+    except asyncio.QueueFull:
+        logger.warning("Outbound queue full; skipped runtime model notification")
 
 
 def _parse_inbound_payload(raw: str) -> str | None:
@@ -698,6 +700,8 @@ class WebSocketChannel(BaseChannel):
         """Route one typed inbound envelope (``new_chat`` / ``attach`` / ``message``)."""
         t = envelope.get("type")
         if t == "new_chat":
+            request_id = envelope.get("request_id")
+            correlation = {"request_id": request_id} if isinstance(request_id, str) else {}
             new_id = str(uuid.uuid4())
             scope = await self._workspace_scope_or_error(
                 connection,
@@ -705,12 +709,13 @@ class WebSocketChannel(BaseChannel):
                     envelope,
                     controls_available=self._workspace_controls_available(connection),
                 ),
+                **correlation,
             )
             if scope is None:
                 return
             self._workspaces.persist_scope(new_id, scope)
             self._attach(connection, new_id)
-            await self._send_event(connection, "attached", chat_id=new_id)
+            await self._send_event(connection, "attached", chat_id=new_id, **correlation)
             await self._send_event(
                 connection,
                 "session_updated",
@@ -854,6 +859,7 @@ class WebSocketChannel(BaseChannel):
         resolver: Callable[[], Any],
         *,
         chat_id: str | None = None,
+        request_id: str | None = None,
     ) -> Any | None:
         try:
             return resolver()
@@ -864,6 +870,7 @@ class WebSocketChannel(BaseChannel):
                 detail="workspace_scope_rejected",
                 reason=exc.message,
                 **({"chat_id": chat_id} if chat_id else {}),
+                **({"request_id": request_id} if request_id is not None else {}),
             )
             return None
 

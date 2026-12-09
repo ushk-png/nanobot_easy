@@ -257,6 +257,14 @@
       "exporting": "Exportation..."
     },
     "byok": {
+      "apiKeyOptionalPlaceholder": "Seulement si le serveur a une clé",
+      "apiBaseInvalid": "Saisissez l'adresse complète sans espaces, par ex. http://192.168.0.10:8000/v1",
+      "connectionChecking": "Vérification de la connexion...",
+      "connectionOk": "Connecté · {{total}} modèles",
+      "connectionUnauthorized": "Le serveur a refusé la clé API. Saisissez la clé définie sur ce serveur.",
+      "connectionUnreachable": "Serveur injoignable. Vérifiez l'adresse et le port, qu'il est démarré et qu'il accepte les connexions d'autres ordinateurs.",
+      "connectionNotFound": "Aucune liste de modèles à cette adresse. Vérifiez qu'elle se termine par /v1.",
+      "connectionFailed": "Le serveur n'a pas renvoyé de liste de modèles.",
       "description": "Utilisez vos propres clés de fournisseur. Nanobot lit ces valeurs depuis la configuration actuelle, et seuls les fournisseurs configurés peuvent être sélectionnés dans Général.",
       "configured": "Configuré",
       "notConfigured": "Non configuré",
@@ -813,7 +821,26 @@
     "closed": "Déconnecté",
     "error": "Erreur de connexion"
   },
+  "messengerSetup": {
+    "quick": "Réglages fréquents",
+    "configure": "Configurer une messagerie",
+    "appearance": "Langue et apparence",
+    "getToken": "Obtenir un jeton auprès de {{name}}",
+    "botToken": "Jeton du bot",
+    "appToken": "Jeton d’application",
+    "verify": "Vérifier et enregistrer",
+    "installAndVerify": "Vérifier, installer le module et enregistrer",
+    "saved": "Identifiants vérifiés et enregistrés. Redémarrez la passerelle pour les appliquer.",
+    "other": "Activez le canal puis suivez sa procédure de connexion ou d’appairage.",
+    "optional": "Configurer les messageries et les outils",
+    "start": "Commencer à discuter"
+  },
   "thread": {
+    "modelPicker": {
+      "scope": "Ce modèle sera utilisé par défaut pour les prochaines réponses dans toutes les conversations.",
+      "search": "Rechercher un modèle",
+      "empty": "Aucun modèle trouvé"
+    },
     "loadingConversation": "Chargement de la conversation…",
     "empty": {
       "greetings": {

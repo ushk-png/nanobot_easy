@@ -676,6 +676,9 @@ export interface ProviderModelsPayload {
   models: ProviderModelInfo[];
   model_count: number;
   message?: string | null;
+  /** Why the list could not be loaded, for a translated explanation. */
+  reason?: "unauthorized" | "unreachable" | "not_found" | "http_error" | "bad_response";
+  http_status?: number;
   fetched_at?: number;
 }
 
@@ -1218,7 +1221,7 @@ export interface InboundTurnMetadata {
 
 export type InboundEvent =
   | { event: "ready"; chat_id: string; client_id: string }
-  | { event: "attached"; chat_id: string }
+  | { event: "attached"; chat_id: string; request_id?: string }
   | ({
       event: "message";
       chat_id: string;
@@ -1303,7 +1306,7 @@ export type InboundEvent =
       detail?: string;
       provider?: string;
     }
-  | { event: "error"; chat_id?: string; detail?: string; reason?: string };
+  | { event: "error"; chat_id?: string; detail?: string; reason?: string; request_id?: string };
 
 /** Base64-encoded file attached to an outbound ``message`` envelope.
  *
@@ -1372,8 +1375,8 @@ export interface FilePreviewPayload {
 }
 
 export type Outbound =
-  | { type: "new_chat"; workspace_scope?: WorkspaceScopePayload }
-  | { type: "fork_chat"; source_chat_id: string; before_user_index: number; title?: string }
+  | { type: "new_chat"; request_id: string; workspace_scope?: WorkspaceScopePayload }
+  | { type: "fork_chat"; request_id: string; source_chat_id: string; before_user_index: number; title?: string }
   | { type: "attach"; chat_id: string }
   | { type: "set_workspace_scope"; chat_id: string; workspace_scope: WorkspaceScopePayload }
   | { type: "transcribe_audio"; request_id: string; data_url: string; duration_ms?: number }

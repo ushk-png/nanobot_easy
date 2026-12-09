@@ -1500,3 +1500,65 @@ def test_oauth_catalog_parsing(
     )
 
     assert fetch_oauth_models(provider) == expected
+
+
+def _custom_endpoint(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config_path = tmp_path / "config.json"
+    config = Config()
+    config.providers.custom.api_base = "http://192.168.0.10:8000/v1"
+    save_config(config, config_path)
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", config_path)
+
+
+@pytest.mark.parametrize(
+    "api_base",
+    ["http://10.145 30.56:30001/v1", "192.168.0.10:8000/v1", "ftp://host/v1", "http:///v1"],
+)
+def test_provider_settings_refuse_malformed_api_base(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, api_base: str
+) -> None:
+    _custom_endpoint(tmp_path, monkeypatch)
+
+    with pytest.raises(WebUISettingsError, match="full address"):
+        update_provider_settings({"provider": ["custom"], "api_base": [api_base]})
+
+
+@pytest.mark.parametrize(
+    ("listing", "chat", "status", "reason"),
+    [
+        (200, 400, "available", None),
+        # The list is open but chatting needs a key.
+        (200, 401, "not_configured", "unauthorized"),
+        (401, 401, "not_configured", "unauthorized"),
+        (404, 400, "error", "not_found"),
+        (500, 400, "error", "http_error"),
+        (None, None, "error", "unreachable"),
+    ],
+)
+def test_custom_provider_models_say_why_a_server_fails(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    listing: int | None,
+    chat: int | None,
+    status: str,
+    reason: str | None,
+) -> None:
+    _custom_endpoint(tmp_path, monkeypatch)
+
+    def fake_get(url: str, **_: object) -> httpx.Response:
+        if listing is None:
+            raise httpx.ConnectTimeout("timed out")
+        return httpx.Response(
+            listing, json={"data": [{"id": "m1"}]}, request=httpx.Request("GET", url)
+        )
+
+    def fake_post(url: str, **kwargs: object) -> httpx.Response:
+        assert kwargs["json"] == {}  # must never be able to run a model
+        return httpx.Response(chat, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("nanobot.webui.settings_api.httpx.get", fake_get)
+    monkeypatch.setattr("nanobot.webui.settings_api.httpx.post", fake_post)
+
+    payload = provider_models_payload({"provider": ["custom"]})
+
+    assert (payload["status"], payload.get("reason")) == (status, reason)

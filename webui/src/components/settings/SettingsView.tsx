@@ -11,7 +11,6 @@ import {
   SkillsCatalogSettings,
 } from "@/components/settings/SkillsCatalogSettings";
 import {
-  createModelConfiguration,
   deleteModelConfiguration,
   disableNanobotFeature,
   enableNanobotFeature,
@@ -103,7 +102,7 @@ import {
 import { OverviewSettings } from "@/components/settings/OverviewSettings";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
 import { ModelsSettings, type ModelOptions } from "@/components/settings/ModelsSettings";
-import { planModelSwitch } from "@/components/settings/model-selection";
+import { applyModelSelection } from "@/components/settings/model-selection";
 import { ProvidersSettings } from "@/components/settings/ProvidersSettings";
 import { ProviderOAuthLoginDialog } from "@/components/settings/ProviderOAuthLoginDialog";
 import { useProviderOAuthFlow } from "@/hooks/useProviderOAuthFlow";
@@ -118,7 +117,7 @@ export type { SettingsSectionKey };
 
 export type LocalDensity = "comfortable" | "compact";
 export type LocalActivityMode = "auto" | "expanded";
-export type AppsKindFilter = "all" | "nanobot" | "cli" | "mcp";
+export type AppsKindFilter = "channels" | "all" | "nanobot" | "cli" | "mcp";
 export type AutomationFilter = "all" | "active" | "paused" | "failed" | "system";
 export type AutomationSort = "next" | "last" | "updated" | "name";
 export type AutomationAction = "enable" | "disable" | "delete" | "run";
@@ -630,7 +629,7 @@ export function SettingsView({
   }, [activeSection, token]);
 
   useEffect(() => {
-    if (activeSection !== "apps") return;
+    if (activeSection !== "apps" && activeSection !== "overview") return;
     let cancelled = false;
     setNanobotFeaturesLoading(true);
     fetchNanobotFeatures(token)
@@ -890,12 +889,7 @@ export function SettingsView({
   };
 
   const selectModel = (ref: ModelRef) =>
-    runModelUpdate((current) => {
-      const plan = planModelSwitch(current, ref);
-      return "activate" in plan
-        ? updateSettings(token, { modelPreset: plan.activate })
-        : createModelConfiguration(token, plan.create);
-    });
+    runModelUpdate((current) => applyModelSelection(token, current, ref));
 
   const saveModelOptions = (options: ModelOptions) =>
     runModelUpdate((current) => {
@@ -1444,6 +1438,13 @@ export function SettingsView({
       case "overview":
         return (
           <OverviewSettings
+            theme={theme}
+            channels={nanobotFeatures?.features?.filter((f) => f.type === "channel" && f.name !== "websocket" && f.enabled).map((f) => f.display_name)}
+            onOpenMessengers={() => {
+              setAppsKindFilter("channels");
+              setAppsQuery("");
+              selectSection("apps");
+            }}
             settings={settings}
             requiresRestart={hasPendingRestart}
             showBrandLogos={localPrefs.brandLogos}
@@ -1638,6 +1639,10 @@ export function SettingsView({
             onQueryChange={setAppsQuery}
             onFilterChange={setAppsKindFilter}
             onCliAction={handleCliAppAction}
+            onMessengerSaved={(payload) => {
+              setNanobotFeatures(payload);
+              setPendingRestartSections((prev) => ({ ...prev, runtime: true }));
+            }}
             onNanobotAction={handleNanobotFeatureAction}
             onMcpAction={handleMcpPresetAction}
             onDismissStatus={() => {

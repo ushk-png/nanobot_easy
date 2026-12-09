@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { MessengerConnection } from "@/components/settings/MessengerConnection";
 import { InstalledToolsPanel } from "@/components/settings/SkillsCatalogSettings";
 import { Button } from "@/components/ui/button";
 import {
@@ -94,6 +95,7 @@ export function AppsCatalogSettings({
   onFilterChange,
   onCliAction,
   onNanobotAction,
+  onMessengerSaved,
   onMcpAction,
   onDismissStatus,
   onBackToChat,
@@ -132,6 +134,7 @@ export function AppsCatalogSettings({
   onQueryChange: (value: string) => void;
   onFilterChange: (value: AppsKindFilter) => void;
   onCliAction: (action: "install" | "update" | "uninstall" | "test", name: string) => void;
+  onMessengerSaved: (payload: NanobotFeaturesPayload) => void;
   onNanobotAction: (action: "enable" | "disable", name: string) => void;
   onMcpAction: (action: "enable" | "remove" | "test", name: string, values?: Record<string, string>) => void;
   onDismissStatus: () => void;
@@ -149,6 +152,7 @@ export function AppsCatalogSettings({
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
   const filterOptions = [
     { value: "all", label: tx("settings.apps.filterAll", "All") },
+    { value: "channels", label: t("settings.apps.channelLabel") },
     { value: "nanobot", label: tx("settings.apps.filterPlugins", "Plugins") },
     { value: "cli", label: tx("settings.apps.filterCli", "App CLIs") },
     { value: "mcp", label: tx("settings.apps.filterMcp", "MCP services") },
@@ -167,7 +171,9 @@ export function AppsCatalogSettings({
       preset,
     })),
   ]
-    .filter((item) => filter === "all" || item.kind === filter)
+    .filter((item) => filter === "channels"
+      ? item.kind === "nanobot" && item.feature.type === "channel" && item.feature.name !== "websocket"
+      : filter === "all" || item.kind === filter)
     .filter((item) => !normalizedQuery || appsSearchText(item).includes(normalizedQuery))
     .sort((left, right) => {
       const rank = Number(!appsReady(left)) - Number(!appsReady(right));
@@ -299,6 +305,7 @@ export function AppsCatalogSettings({
                   feature={item.feature}
                   actionKey={nanobotActionKey}
                   onAction={onNanobotAction}
+                  onMessengerSaved={onMessengerSaved}
                 />
               ) : item.kind === "cli" ? (
                 <CliAppsCatalogRow
@@ -350,9 +357,11 @@ export function NanobotFeatureCatalogRow({
   feature,
   actionKey,
   onAction,
+  onMessengerSaved,
 }: {
   feature: NanobotFeatureInfo;
   actionKey: string | null;
+  onMessengerSaved?: (payload: NanobotFeaturesPayload) => void;
   onAction: (action: "enable" | "disable", name: string) => void;
 }) {
   const { t } = useTranslation();
@@ -370,7 +379,9 @@ export function NanobotFeatureCatalogRow({
     ? tx("settings.nanobotFeatures.enable", "Enable")
     : installSupportLabel;
 
+  const inlineSetup = onMessengerSaved && ["telegram", "slack", "discord"].includes(feature.name);
   return (
+    <div>
     <article className="group flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-[14px] py-[11px] transition-colors hover:bg-muted/45">
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-panel text-muted-foreground">
         <Bot className="h-4 w-4" aria-hidden />
@@ -414,7 +425,7 @@ export function NanobotFeatureCatalogRow({
           >
             <Check className="h-4 w-4" aria-hidden />
           </AppsActionButton>
-        ) : feature.install_supported ? (
+        ) : feature.install_supported && !inlineSetup ? (
           <AppsActionButton
             ariaLabel={enableLabel}
             busy={enableBusy}
@@ -422,13 +433,20 @@ export function NanobotFeatureCatalogRow({
           >
             <Plus className="h-4 w-4" aria-hidden />
           </AppsActionButton>
-        ) : (
+        ) : inlineSetup ? null : (
           <AppsActionButton ariaLabel={tx("settings.cliApps.unavailable", "Unavailable")} disabled>
             <Plus className="h-4 w-4" aria-hidden />
           </AppsActionButton>
         )}
       </div>
     </article>
+    {inlineSetup && onMessengerSaved ? (
+      <details className="px-3 py-1 text-sm">
+        <summary className="cursor-pointer">{t("messengerSetup.configure")}</summary>
+        <MessengerConnection feature={feature} onSaved={onMessengerSaved} />
+      </details>
+    ) : null}
+    </div>
   );
 }
 

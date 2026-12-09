@@ -257,6 +257,14 @@
       "exporting": "Đang xuất..."
     },
     "byok": {
+      "apiKeyOptionalPlaceholder": "Chỉ nhập nếu máy chủ có đặt khóa",
+      "apiBaseInvalid": "Nhập địa chỉ đầy đủ, không có dấu cách, ví dụ http://192.168.0.10:8000/v1",
+      "connectionChecking": "Đang kiểm tra kết nối...",
+      "connectionOk": "Đã kết nối · {{total}} mô hình",
+      "connectionUnauthorized": "Máy chủ từ chối khóa API. Hãy nhập khóa đã đặt trên máy chủ đó.",
+      "connectionUnreachable": "Không kết nối được máy chủ. Kiểm tra địa chỉ và cổng, máy chủ có đang chạy và có cho phép máy khác truy cập không.",
+      "connectionNotFound": "Địa chỉ này không có danh sách mô hình. Kiểm tra xem địa chỉ có kết thúc bằng /v1 không.",
+      "connectionFailed": "Máy chủ không trả về danh sách mô hình.",
       "description": "Dùng key provider của riêng bạn. Nanobot đọc các giá trị này từ config hiện tại, và chỉ provider đã cấu hình mới có thể chọn trong Chung.",
       "configured": "Đã cấu hình",
       "notConfigured": "Chưa cấu hình",
@@ -813,7 +821,26 @@
     "closed": "Đã ngắt kết nối",
     "error": "Lỗi kết nối"
   },
+  "messengerSetup": {
+    "quick": "Cài đặt thường dùng",
+    "configure": "Kết nối ứng dụng nhắn tin",
+    "appearance": "Ngôn ngữ và giao diện",
+    "getToken": "Lấy mã truy cập từ {{name}}",
+    "botToken": "Mã truy cập của bot",
+    "appToken": "Mã truy cập ứng dụng",
+    "verify": "Xác minh và lưu",
+    "installAndVerify": "Xác minh, cài gói hỗ trợ và lưu",
+    "saved": "Thông tin xác thực đã được kiểm tra và lưu. Khởi động lại cổng kết nối để áp dụng.",
+    "other": "Bật kênh rồi hoàn tất đăng nhập hoặc ghép đôi.",
+    "optional": "Thiết lập ứng dụng nhắn tin và công cụ",
+    "start": "Bắt đầu trò chuyện"
+  },
   "thread": {
+    "modelPicker": {
+      "scope": "Thay đổi mô hình mặc định cho các câu trả lời tiếp theo trong mọi cuộc trò chuyện.",
+      "search": "Tìm mô hình",
+      "empty": "Không tìm thấy mô hình"
+    },
     "loadingConversation": "Đang tải cuộc trò chuyện…",
     "empty": {
       "greetings": {
