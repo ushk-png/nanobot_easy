@@ -201,6 +201,18 @@ def test_active_goal_autocontinues_after_explicit_proceed_reply(reply):
     ) is True
 
 
+def test_legacy_start_command_cannot_bypass_a_pending_approval():
+    meta = {
+        GOAL_STATE_KEY: {
+            "status": "active",
+            "objective": "Finish the migration after explicit approval.",
+            "requires_user_approval": True,
+        },
+    }
+
+    assert should_autocontinue_sustained_goal(meta, user_message="start the goal") is False
+
+
 def test_active_goal_autocontinues_for_internal_continuation_slice():
     meta = {
         GOAL_STATE_KEY: {
