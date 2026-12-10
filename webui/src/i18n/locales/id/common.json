@@ -436,7 +436,32 @@
       "checking": "Memeriksa pembaruan...",
       "checkForUpdates": "Periksa pembaruan",
       "upToDate": "Anda sudah menggunakan versi terbaru",
-      "updateAvailable": "Pembaruan tersedia v{{version}}"
+      "updateAvailable": "Pembaruan tersedia v{{version}}",
+      "updateNow": "Perbarui",
+      "newChanges": "Perubahan baru: {{total}}",
+      "moreChanges": "dan {{total}} lainnya",
+      "updateHint": "Bot dimulai ulang satu per satu. Jika ada yang tidak kembali, versi sebelumnya dipulihkan.",
+      "updateStep": {
+        "checking": "Memeriksa versi baru…",
+        "testing": "Menguji versi baru secara terpisah…",
+        "building": "Membangun layar web…",
+        "applying": "Menerapkan pembaruan…",
+        "restarting": "Memulai ulang {{name}}…",
+        "rolling_back": "Memulihkan versi sebelumnya…"
+      },
+      "updateWaiting": "Menunggu nanobot aktif kembali…",
+      "updateResult": {
+        "succeeded": "Pembaruan selesai",
+        "failed": "Tidak ada yang diubah",
+        "rolled_back": "Pembaruan gagal, versi sebelumnya dipulihkan",
+        "broken": "Pembaruan gagal dan nanobot perlu diperiksa"
+      },
+      "reloadPage": "Muat ulang halaman",
+      "blocker": {
+        "dirty": "Folder ini memiliki perubahan yang belum di-commit, jadi tidak bisa diperbarui.",
+        "diverged": "Folder ini memiliki commit sendiri, jadi tidak bisa digabung otomatis.",
+        "dependencies": "Pembaruan ini memerlukan paket Python baru. Pasang dari terminal."
+      }
     },
     "mcp": {
       "allCategories": "Semua kategori",
@@ -617,7 +642,7 @@
         "none": "Tidak ada jadwal berikutnya"
       },
       "message": {
-    "loadRemoteMedia": "Load external media",
+        "loadRemoteMedia": "Load external media",
         "showMore": "Tampilkan pesan lengkap",
         "showLess": "Tampilkan lebih sedikit"
       },

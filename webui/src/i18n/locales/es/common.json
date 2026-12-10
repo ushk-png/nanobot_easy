@@ -436,7 +436,32 @@
       "checking": "Buscando actualizaciones...",
       "checkForUpdates": "Buscar actualizaciones",
       "upToDate": "Estás al día",
-      "updateAvailable": "Actualización disponible v{{version}}"
+      "updateAvailable": "Actualización disponible v{{version}}",
+      "updateNow": "Actualizar",
+      "newChanges": "Cambios nuevos: {{total}}",
+      "moreChanges": "y {{total}} más",
+      "updateHint": "Los bots se reinician uno a uno. Si alguno no vuelve, se restaura la versión anterior.",
+      "updateStep": {
+        "checking": "Buscando la nueva versión…",
+        "testing": "Probando la nueva versión por separado…",
+        "building": "Compilando la interfaz web…",
+        "applying": "Aplicando la actualización…",
+        "restarting": "Reiniciando {{name}}…",
+        "rolling_back": "Restaurando la versión anterior…"
+      },
+      "updateWaiting": "Esperando a que nanobot vuelva…",
+      "updateResult": {
+        "succeeded": "Actualización completada",
+        "failed": "No se ha cambiado nada",
+        "rolled_back": "La actualización falló y se restauró la versión anterior",
+        "broken": "La actualización falló y nanobot necesita revisión"
+      },
+      "reloadPage": "Recargar la página",
+      "blocker": {
+        "dirty": "Hay cambios sin confirmar en esta carpeta, así que no se puede actualizar.",
+        "diverged": "Esta carpeta tiene commits propios y no se puede fusionar automáticamente.",
+        "dependencies": "Esta actualización necesita paquetes de Python nuevos. Instálala desde una terminal."
+      }
     },
     "mcp": {
       "allCategories": "Todas las categorías",
@@ -617,7 +642,7 @@
         "none": "Sin próxima ejecución"
       },
       "message": {
-    "loadRemoteMedia": "Load external media",
+        "loadRemoteMedia": "Load external media",
         "showMore": "Mostrar mensaje completo",
         "showLess": "Mostrar menos"
       },

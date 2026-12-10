@@ -52,7 +52,12 @@ from nanobot.webui.settings_api import (
     update_transcription_settings,
     update_web_search_settings,
 )
-from nanobot.webui.version_check import check_for_update
+from nanobot.webui.update_api import (
+    UpdateApiError,
+    start_update,
+    update_status,
+    version_payload,
+)
 
 QueryParams = dict[str, list[str]]
 
@@ -162,6 +167,15 @@ class WebUISettingsRouter:
             return await self._handle_settings_mcp_presets(request)
         if path == "/api/settings/version-check":
             return await self._handle_settings_version_check(request)
+        if path == "/api/settings/update/status":
+            return await self._handle_settings_update(request, update_status)
+        if path == "/api/settings/update/start":
+            # Installs new code, so it follows the same local-only policy as package installs.
+            if not self._allow_feature_package_install(connection, request):
+                return self._error_response(
+                    403, "updating is only allowed from the computer nanobot runs on"
+                )
+            return await self._handle_settings_update(request, start_update)
         mcp_action = _MCP_PRESET_ACTIONS_BY_PATH.get(path)
         if mcp_action is not None:
             return await self._handle_settings_mcp_presets(request, mcp_action)
@@ -527,13 +541,18 @@ class WebUISettingsRouter:
         return self._json_response(self._with_restart_state(payload, section="runtime"))
 
     async def _handle_settings_version_check(self, request: WsRequest) -> Response:
+        return await self._handle_settings_update(request, version_payload)
+
+    async def _handle_settings_update(
+        self, request: WsRequest, action: Callable[[], dict[str, Any]]
+    ) -> Response:
         if not self._authorized(request):
             return self._unauthorized()
         try:
-            update_info = await asyncio.to_thread(check_for_update)
+            payload = await asyncio.to_thread(action)
+        except UpdateApiError as exc:
+            return self._error_response(exc.status, exc.message)
         except Exception:
-            self.logger.exception("version check failed")
-            return self._error_response(500, "version check failed")
-        return self._json_response({
-            "updateAvailable": update_info,
-        })
+            self.logger.exception("update request failed")
+            return self._error_response(500, "update request failed")
+        return self._json_response(payload)

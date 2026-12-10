@@ -436,7 +436,32 @@
       "checking": "확인 중...",
       "checkForUpdates": "업데이트 확인",
       "upToDate": "최신 버전입니다",
-      "updateAvailable": "업데이트 사용 가능 v{{version}}"
+      "updateAvailable": "업데이트 사용 가능 v{{version}}",
+      "updateNow": "업데이트",
+      "newChanges": "새 변경 {{total}}건",
+      "moreChanges": "외 {{total}}건",
+      "updateHint": "봇이 하나씩 재시작됩니다. 다시 켜지지 않으면 이전 버전으로 되돌립니다.",
+      "updateStep": {
+        "checking": "새 버전을 확인하는 중…",
+        "testing": "새 버전을 따로 시험하는 중…",
+        "building": "웹 화면을 만드는 중…",
+        "applying": "업데이트를 적용하는 중…",
+        "restarting": "{{name}} 재시작 중…",
+        "rolling_back": "이전 버전으로 되돌리는 중…"
+      },
+      "updateWaiting": "nanobot이 다시 켜지기를 기다리는 중…",
+      "updateResult": {
+        "succeeded": "업데이트를 마쳤습니다",
+        "failed": "아무것도 바꾸지 않았습니다",
+        "rolled_back": "업데이트에 실패해 이전 버전으로 되돌렸습니다",
+        "broken": "업데이트에 실패했고 확인이 필요합니다"
+      },
+      "reloadPage": "화면 새로고침",
+      "blocker": {
+        "dirty": "커밋하지 않은 수정이 있어 업데이트할 수 없습니다.",
+        "diverged": "이 폴더에만 있는 커밋이 있어 자동으로 합칠 수 없습니다.",
+        "dependencies": "새 파이썬 패키지가 필요한 업데이트입니다. 터미널에서 설치해 주세요."
+      }
     },
     "mcp": {
       "allCategories": "모든 카테고리",
@@ -620,7 +645,7 @@
         "none": "다음 실행 없음"
       },
       "message": {
-    "loadRemoteMedia": "외부 미디어 불러오기",
+        "loadRemoteMedia": "외부 미디어 불러오기",
         "showMore": "전체 메시지 보기",
         "showLess": "접기"
       },

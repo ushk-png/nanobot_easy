@@ -436,7 +436,32 @@
       "checking": "Đang kiểm tra...",
       "checkForUpdates": "Kiểm tra bản cập nhật",
       "upToDate": "Bạn đang dùng phiên bản mới nhất",
-      "updateAvailable": "Có bản cập nhật v{{version}}"
+      "updateAvailable": "Có bản cập nhật v{{version}}",
+      "updateNow": "Cập nhật",
+      "newChanges": "Thay đổi mới: {{total}}",
+      "moreChanges": "và {{total}} thay đổi khác",
+      "updateHint": "Các bot khởi động lại lần lượt. Nếu bot nào không chạy lại, phiên bản trước sẽ được khôi phục.",
+      "updateStep": {
+        "checking": "Đang kiểm tra phiên bản mới…",
+        "testing": "Đang thử phiên bản mới ở nơi riêng…",
+        "building": "Đang dựng giao diện web…",
+        "applying": "Đang áp dụng bản cập nhật…",
+        "restarting": "Đang khởi động lại {{name}}…",
+        "rolling_back": "Đang khôi phục phiên bản trước…"
+      },
+      "updateWaiting": "Đang chờ nanobot chạy lại…",
+      "updateResult": {
+        "succeeded": "Đã cập nhật xong",
+        "failed": "Không có gì bị thay đổi",
+        "rolled_back": "Cập nhật thất bại, đã khôi phục phiên bản trước",
+        "broken": "Cập nhật thất bại và cần kiểm tra nanobot"
+      },
+      "reloadPage": "Tải lại trang",
+      "blocker": {
+        "dirty": "Thư mục này có thay đổi chưa commit nên không thể cập nhật.",
+        "diverged": "Thư mục này có commit riêng nên không thể tự động hợp nhất.",
+        "dependencies": "Bản cập nhật này cần gói Python mới. Hãy cài từ terminal."
+      }
     },
     "mcp": {
       "allCategories": "Tất cả danh mục",
@@ -617,7 +642,7 @@
         "none": "Không có lần chạy tiếp theo"
       },
       "message": {
-    "loadRemoteMedia": "Load external media",
+        "loadRemoteMedia": "Load external media",
         "showMore": "Hiển thị toàn bộ tin nhắn",
         "showLess": "Thu gọn"
       },
