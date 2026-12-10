@@ -22,12 +22,22 @@ import { Input } from "@/components/ui/input";
 import { providerBrand } from "@/lib/provider-brand";
 import type { SettingsPayload } from "@/lib/types";
 
+import {
+  ADD_PROVIDER_SECTION_ID,
+  isListedProvider,
+} from "@/components/settings/settings-helpers";
 import { StatusPill } from "@/components/settings/settings-primitives";
 import {
   PROVIDER_ICONS,
   ProviderSection,
   ThirdPartyBrandNotice,
 } from "@/components/settings/settings-provider-picker";
+import {
+  API_BASE_EXAMPLE,
+  isSelfHostedProvider,
+  isValidApiBase,
+  ProviderConnectionStatus,
+} from "@/components/settings/provider-connection";
 import type { ProviderApiType, ProviderForm } from "@/components/settings/SettingsView";
 
 const OPENAI_API_TYPE_OPTIONS: Array<{ value: ProviderApiType; label: string }> = [
@@ -90,7 +100,10 @@ export function ProvidersSettings({
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
   const configuredProviders = settings.providers.filter((provider) => provider.configured);
   const unconfiguredProviders = useMemo(
-    () => orderUnconfiguredProviders(settings.providers.filter((provider) => !provider.configured)),
+    () =>
+      orderUnconfiguredProviders(
+        settings.providers.filter((provider) => !provider.configured && isListedProvider(provider)),
+      ),
     [settings.providers],
   );
   const filteredConfigured = filterProviders(configuredProviders, query);
@@ -112,6 +125,14 @@ export function ProvidersSettings({
     const missingRequiredApiKey = !isOauthProvider && apiKeyRequired && !provider.configured && !apiKey;
     const missingOptionalCredential =
       !isOauthProvider && !apiKeyRequired && !provider.configured && !apiKey && !apiBase;
+    const selfHosted = isSelfHostedProvider(provider);
+    // A custom endpoint is nothing without its address; a key alone would save and do nothing.
+    const missingApiBase = provider.name === "custom" && !apiBase;
+    const invalidApiBase =
+      !isOauthProvider &&
+      apiBase !== "" &&
+      apiBase !== (provider.api_base ?? provider.default_api_base ?? "") &&
+      !isValidApiBase(apiBase);
     return (
       <div key={provider.name} className="divide-y divide-border/45">
         <button
@@ -133,15 +154,17 @@ export function ProvidersSettings({
               </span>
             </span>
           </span>
-          <StatusPill tone={provider.configured ? "success" : "neutral"}>
-            {isOauthProvider
-              ? provider.configured
-                ? tx("settings.oauth.signedIn", "Signed in")
-                : tx("settings.oauth.notSignedIn", "Not signed in")
-              : provider.configured
-                ? t("settings.byok.configured")
-                : t("settings.byok.notConfigured")}
-          </StatusPill>
+          {provider.configured || isOauthProvider ? (
+            <StatusPill tone={provider.configured ? "success" : "neutral"}>
+              {isOauthProvider
+                ? provider.configured
+                  ? tx("settings.oauth.signedIn", "Signed in")
+                  : tx("settings.oauth.notSignedIn", "Not signed in")
+                : provider.configured
+                  ? t("settings.byok.configured")
+                  : t("settings.byok.notConfigured")}
+            </StatusPill>
+          ) : null}
         </button>
 
         {expanded ? (
@@ -207,7 +230,12 @@ export function ProvidersSettings({
                       placeholder={
                         provider.configured
                           ? t("settings.byok.apiKeyConfiguredPlaceholder")
-                          : t("settings.byok.apiKeyPlaceholder")
+                          : selfHosted
+                            ? tx(
+                                "settings.byok.apiKeyOptionalPlaceholder",
+                                "Only if the server has a key set",
+                              )
+                            : t("settings.byok.apiKeyPlaceholder")
                       }
                       className="h-9 rounded-full pr-11 text-[13px]"
                     />
@@ -258,10 +286,22 @@ export function ProvidersSettings({
                 onChange={(event) =>
                   onChangeProviderForm(provider.name, { apiBase: event.target.value })
                 }
-                placeholder={provider.default_api_base ?? t("settings.byok.apiBasePlaceholder")}
+                placeholder={
+                  provider.default_api_base ??
+                  (selfHosted ? API_BASE_EXAMPLE : t("settings.byok.apiBasePlaceholder"))
+                }
+                aria-invalid={invalidApiBase}
                 className="h-9 rounded-full text-[13px]"
               />
             </label>
+            {invalidApiBase ? (
+              <p className="text-[12px] leading-5 text-destructive">
+                {tx(
+                  "settings.byok.apiBaseInvalid",
+                  "Enter the full address without spaces, like http://192.168.0.10:8000/v1",
+                )}
+              </p>
+            ) : null}
             {provider.name === "openai" ? (
               <label className="block space-y-1.5">
                 <span className="text-[12px] font-medium text-muted-foreground">
@@ -307,12 +347,22 @@ export function ProvidersSettings({
                 size="sm"
                 variant="outline"
                 onClick={() => onSaveProvider(provider.name)}
-                disabled={saving || missingRequiredApiKey || missingOptionalCredential}
+                disabled={
+                  saving ||
+                  missingRequiredApiKey ||
+                  missingOptionalCredential ||
+                  missingApiBase ||
+                  invalidApiBase
+                }
                 className="rounded-full"
               >
                 {saving ? t("settings.actions.saving") : tx("settings.providers.saveProvider", "Save provider")}
               </Button>
             </div>
+            {/* Unmounted while saving, so every save is checked again. */}
+            {selfHosted && provider.configured && !saving ? (
+              <ProviderConnectionStatus provider={provider.name} />
+            ) : null}
               </>
             )}
           </div>
@@ -364,13 +414,15 @@ export function ProvidersSettings({
       >
         {filteredConfigured.map(renderProviderRow)}
       </ProviderSection>
-      <ProviderSection
-        title={t("settings.byok.notConfiguredSection")}
-        count={filteredUnconfigured.length}
-        empty={tx("settings.providers.noMatches", "No providers match this search.")}
-      >
-        {filteredUnconfigured.map(renderProviderRow)}
-      </ProviderSection>
+      <div id={ADD_PROVIDER_SECTION_ID}>
+        <ProviderSection
+          title={t("settings.byok.notConfiguredSection")}
+          count={filteredUnconfigured.length}
+          empty={tx("settings.providers.noMatches", "No providers match this search.")}
+        >
+          {filteredUnconfigured.map(renderProviderRow)}
+        </ProviderSection>
+      </div>
       <ThirdPartyBrandNotice />
     </div>
   );

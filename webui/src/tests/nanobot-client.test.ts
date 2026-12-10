@@ -399,9 +399,58 @@ describe("NanobotClient", () => {
     client.connect();
     lastSocket().fakeOpen();
     const promise = client.newChat(1_000);
-    expect(lastSocket().sent).toContain(JSON.stringify({ type: "new_chat" }));
-    lastSocket().fakeMessage({ event: "attached", chat_id: "fresh-id" });
+    const frame = JSON.parse(lastSocket().sent.at(-1)!);
+    expect(frame).toEqual({ type: "new_chat", request_id: expect.any(String) });
+    lastSocket().fakeMessage({ event: "attached", chat_id: "fresh-id", request_id: frame.request_id });
     await expect(promise).resolves.toBe("fresh-id");
+  });
+
+  it("drops expired queued chat requests and ignores late replies to earlier requests", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new NanobotClient({
+        url: "ws://test", reconnect: false,
+        socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+      });
+      client.connect();
+      const queued = expect(client.newChat(10)).rejects.toThrow("timed out");
+      await vi.advanceTimersByTimeAsync(10);
+      await queued;
+      lastSocket().fakeOpen();
+      expect(lastSocket().sent).toEqual([]);
+
+      const sent = expect(client.newChat(10)).rejects.toThrow("timed out");
+      const expired = JSON.parse(lastSocket().sent.at(-1)!);
+      await vi.advanceTimersByTimeAsync(10);
+      await sent;
+      const retry = client.forkChat("source", 0);
+      const current = JSON.parse(lastSocket().sent.at(-1)!);
+      lastSocket().fakeMessage({ event: "attached", chat_id: "old", request_id: expired.request_id });
+      lastSocket().fakeMessage({ event: "attached", chat_id: "reattached" });
+      lastSocket().fakeMessage({ event: "attached", chat_id: "fork", request_id: current.request_id });
+      await expect(retry).resolves.toBe("fork");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the replacement socket and its pending request when the old socket closes", async () => {
+    const client = new NanobotClient({
+      url: "ws://test", reconnect: false,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    const oldSocket = lastSocket();
+    oldSocket.readyState = FakeSocket.CLOSING;
+    client.connect();
+    const current = lastSocket();
+    current.fakeOpen();
+    const pending = client.newChat();
+    const frame = JSON.parse(current.sent.at(-1)!);
+    oldSocket.close();
+    expect(client.status).toBe("open");
+    current.fakeMessage({ event: "attached", chat_id: "new", request_id: frame.request_id });
+    await expect(pending).resolves.toBe("new");
   });
 
   it("serializes workspace scope for new chats and messages", async () => {
@@ -420,10 +469,11 @@ describe("NanobotClient", () => {
     lastSocket().fakeOpen();
 
     const promise = client.newChat(1_000, workspaceScope);
-    expect(lastSocket().sent).toContain(
-      JSON.stringify({ type: "new_chat", workspace_scope: workspaceScope }),
-    );
-    lastSocket().fakeMessage({ event: "attached", chat_id: "fresh-id" });
+    const frame = JSON.parse(lastSocket().sent.at(-1)!);
+    expect(frame).toEqual({
+      type: "new_chat", request_id: expect.any(String), workspace_scope: workspaceScope,
+    });
+    lastSocket().fakeMessage({ event: "attached", chat_id: "fresh-id", request_id: frame.request_id });
     await expect(promise).resolves.toBe("fresh-id");
 
     client.sendMessage("fresh-id", "hello", undefined, { workspaceScope });
@@ -468,6 +518,25 @@ describe("NanobotClient", () => {
     });
     await expect(promise).resolves.toBe("hello from voice");
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each(["timeout", "close"])("drops unsent transcription data on %s", async (reason) => {
+    const client = new NanobotClient({
+      url: "ws://test", reconnect: false,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    const request = client.transcribeAudio("data:audio/wav;base64,private", { timeoutMs: 50 });
+    const rejected = expect(request).rejects.toThrow();
+    if (reason === "timeout") await vi.advanceTimersByTimeAsync(51);
+    else {
+      client.close();
+      client.connect();
+    }
+    await rejected;
+    lastSocket().fakeOpen();
+    expect(lastSocket().sent.join("")).not.toContain("transcribe_audio");
+    client.close();
   });
 
   it("rejects pending transcription requests on server errors and socket close", async () => {
@@ -797,10 +866,12 @@ describe("NanobotClient", () => {
       project_name: "missing",
       access_mode: "restricted",
     });
+    const frame = JSON.parse(lastSocket().sent.at(-1)!);
     lastSocket().fakeMessage({
       event: "error",
       detail: "workspace_scope_rejected",
       reason: "project_path must be an existing directory",
+      request_id: frame.request_id,
     });
     await expect(pending).rejects.toThrow("workspace_scope_rejected");
   });

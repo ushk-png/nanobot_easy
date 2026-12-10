@@ -257,11 +257,19 @@
       "exporting": "Mengekspor..."
     },
     "byok": {
+      "apiKeyOptionalPlaceholder": "Hanya jika server memakai kunci",
+      "apiBaseInvalid": "Masukkan alamat lengkap tanpa spasi, mis. http://192.168.0.10:8000/v1",
+      "connectionChecking": "Memeriksa koneksi...",
+      "connectionOk": "Tersambung · {{total}} model",
+      "connectionUnauthorized": "Server menolak kunci API. Masukkan kunci yang diatur di server tersebut.",
+      "connectionUnreachable": "Server tidak dapat dijangkau. Periksa alamat dan port, apakah server berjalan, dan apakah menerima koneksi dari komputer lain.",
+      "connectionNotFound": "Tidak ada daftar model di alamat ini. Pastikan diakhiri dengan /v1.",
+      "connectionFailed": "Server tidak mengembalikan daftar model.",
       "description": "Gunakan kunci provider Anda sendiri. Nanobot membaca nilai ini dari config saat ini, dan hanya provider yang sudah dikonfigurasi yang bisa dipilih di Umum.",
       "configured": "Terkonfigurasi",
       "notConfigured": "Belum dikonfigurasi",
       "configuredSection": "Terkonfigurasi",
-      "notConfiguredSection": "Belum dikonfigurasi",
+      "notConfiguredSection": "Tambah penyedia model",
       "showMore": "Tampilkan {{count}} lagi",
       "showLess": "Tampilkan lebih sedikit",
       "apiKey": "API key",
@@ -349,6 +357,26 @@
       "missingCredential": "Configura este proveedor antes de activar la generación de imágenes."
     },
     "models": {
+      "reasoningHelp": "Seberapa lama model yang digunakan berpikir sebelum menjawab.",
+      "savedModels": "Model tersimpan",
+      "delete": "Hapus",
+      "confirmDelete": "Konfirmasi hapus",
+      "inUse": "Sedang digunakan",
+      "inUseHelp": "Model default tersimpan untuk balasan baru. Pergantian sementara dengan /model di obrolan tidak ditampilkan di sini.",
+      "inUseBadge": "Digunakan",
+      "change": "Ganti model",
+      "recent": "Terakhir digunakan",
+      "others": "Pilih model lain",
+      "signInNeeded": "Perlu masuk",
+      "setupNeeded": "Perlu pengaturan",
+      "savedOnly": "Model tersimpan ditampilkan. Ketik ID model untuk memakai yang lain.",
+      "selected": "Dipilih: {{model}} · {{provider}}",
+      "applied": "Sudah diganti. Berlaku mulai pesan berikutnya.",
+      "pickHint": "Pilih model pengganti.",
+      "apply": "Gunakan model ini",
+      "advanced": "Lanjutan",
+      "reasoningEffort": "Tingkat penalaran",
+      "reasoningDefault": "default",
       "selectModel": "Pilih model",
       "addConfiguration": "Tambah konfigurasi",
       "newConfiguration": "Konfigurasi model baru",
@@ -793,7 +821,26 @@
     "closed": "Terputus",
     "error": "Kesalahan koneksi"
   },
+  "messengerSetup": {
+    "quick": "Pengaturan yang sering digunakan",
+    "configure": "Hubungkan aplikasi pesan",
+    "appearance": "Bahasa dan tampilan",
+    "getToken": "Dapatkan token dari {{name}}",
+    "botToken": "Token bot",
+    "appToken": "Token aplikasi",
+    "verify": "Verifikasi dan simpan",
+    "installAndVerify": "Verifikasi, pasang dukungan, dan simpan",
+    "saved": "Kredensial sudah diverifikasi dan disimpan. Mulai ulang gateway untuk menerapkannya.",
+    "other": "Aktifkan kanal, lalu selesaikan proses masuk atau pemasangan perangkat.",
+    "optional": "Atur aplikasi pesan dan alat",
+    "start": "Mulai percakapan"
+  },
   "thread": {
+    "modelPicker": {
+      "scope": "Mengubah model default untuk balasan berikutnya di semua percakapan.",
+      "search": "Cari model",
+      "empty": "Model tidak ditemukan"
+    },
     "loadingConversation": "Memuat percakapan…",
     "empty": {
       "greetings": {

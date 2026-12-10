@@ -11,7 +11,7 @@ import {
   SkillsCatalogSettings,
 } from "@/components/settings/SkillsCatalogSettings";
 import {
-  createModelConfiguration,
+  deleteModelConfiguration,
   disableNanobotFeature,
   enableNanobotFeature,
   fetchAutomations,
@@ -62,6 +62,7 @@ import type {
   TranscriptionSettingsUpdate,
   WebSearchSettingsUpdate,
   WebuiDefaultAccessMode,
+  ModelRef,
 } from "@/lib/types";
 import {
   SettingsGroup,
@@ -72,11 +73,10 @@ import {
   defaultPreset,
   editableDefaultProvider,
   modelPresetValue,
-  normalizeContextWindowTokens,
+  ADD_PROVIDER_SECTION_ID,
   webSearchProviderAcceptsApiKey,
   webSearchProviderRequiresApiKey,
   SETTINGS_NAV_ITEMS,
-  type ModelConfigurationDraft,
   type SettingsSectionKey,
 } from "@/components/settings/settings-helpers";
 import {
@@ -101,7 +101,8 @@ import {
 } from "@/components/settings/AdvancedSettings";
 import { OverviewSettings } from "@/components/settings/OverviewSettings";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
-import { ModelsSettings, NewModelConfigurationDialog } from "@/components/settings/ModelsSettings";
+import { ModelsSettings, type ModelOptions } from "@/components/settings/ModelsSettings";
+import { applyModelSelection } from "@/components/settings/model-selection";
 import { ProvidersSettings } from "@/components/settings/ProvidersSettings";
 import { ProviderOAuthLoginDialog } from "@/components/settings/ProviderOAuthLoginDialog";
 import { useProviderOAuthFlow } from "@/hooks/useProviderOAuthFlow";
@@ -116,7 +117,7 @@ export type { SettingsSectionKey };
 
 export type LocalDensity = "comfortable" | "compact";
 export type LocalActivityMode = "auto" | "expanded";
-export type AppsKindFilter = "all" | "nanobot" | "cli" | "mcp";
+export type AppsKindFilter = "channels" | "all" | "nanobot" | "cli" | "mcp";
 export type AutomationFilter = "all" | "active" | "paused" | "failed" | "system";
 export type AutomationSort = "next" | "last" | "updated" | "name";
 export type AutomationAction = "enable" | "disable" | "delete" | "run";
@@ -131,9 +132,6 @@ export interface LocalPreferences {
 export interface AgentSettingsDraft {
   model: string;
   provider: string;
-  modelPreset: string;
-  presetLabel: string;
-  contextWindowTokens: number;
   timezone: string;
   botName: string;
   botIcon: string;
@@ -237,9 +235,6 @@ function readLocalPreferences(): LocalPreferences {
 const DEFAULT_AGENT_SETTINGS_DRAFT: AgentSettingsDraft = {
   model: "",
   provider: "",
-  modelPreset: "default",
-  presetLabel: "Default",
-  contextWindowTokens: 200_000,
   timezone: "UTC",
   botName: "nanobot",
   botIcon: "",
@@ -340,11 +335,6 @@ function agentDraftFromPayload(payload: SettingsPayload): AgentSettingsDraft {
     provider: activePreset?.is_default
       ? editableDefaultProvider(payload)
       : activePreset?.provider ?? editableDefaultProvider(payload),
-    modelPreset: activePresetName,
-    presetLabel: activePreset?.label ?? activePresetName,
-    contextWindowTokens: normalizeContextWindowTokens(
-      activePreset?.context_window_tokens ?? payload.agent.context_window_tokens,
-    ),
     timezone: payload.agent.timezone,
     botName: payload.agent.bot_name,
     botIcon: payload.agent.bot_icon,
@@ -443,13 +433,6 @@ export function SettingsView({
   const [mcpPresetsLoading, setMcpPresetsLoading] = useState(true);
   const [automationsLoading, setAutomationsLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [modelConfigurationOpen, setModelConfigurationOpen] = useState(false);
-  const [modelConfigurationSaving, setModelConfigurationSaving] = useState(false);
-  const [modelConfigurationForm, setModelConfigurationForm] = useState<ModelConfigurationDraft>({
-    label: "",
-    provider: "",
-    model: "",
-  });
   const [cliAppsAction, setCliAppsAction] = useState<string | null>(null);
   const [nanobotFeatureAction, setNanobotFeatureAction] = useState<string | null>(null);
   const [nanobotFeatureConfirm, setNanobotFeatureConfirm] = useState<NanobotFeatureInfo | null>(null);
@@ -646,7 +629,7 @@ export function SettingsView({
   }, [activeSection, token]);
 
   useEffect(() => {
-    if (activeSection !== "apps") return;
+    if (activeSection !== "apps" && activeSection !== "overview") return;
     let cancelled = false;
     setNanobotFeaturesLoading(true);
     fetchNanobotFeatures(token)
@@ -763,19 +746,8 @@ export function SettingsView({
 
   const modelDirty = useMemo(() => {
     if (!settings) return false;
-    const activePresetName = modelPresetValue(settings);
-    const selectedPreset = settings.model_presets.find((preset) => preset.name === form.modelPreset);
-    if (!selectedPreset) return form.modelPreset !== activePresetName;
-    const selectedProvider = selectedPreset.is_default
-      ? editableDefaultProvider(settings)
-      : selectedPreset.provider;
-    return (
-      form.modelPreset !== activePresetName ||
-      form.model !== selectedPreset.model ||
-      form.provider !== selectedProvider ||
-      form.contextWindowTokens !== normalizeContextWindowTokens(selectedPreset.context_window_tokens) ||
-      (!selectedPreset.is_default && form.presetLabel.trim() !== selectedPreset.label)
-    );
+    const saved = agentDraftFromPayload(settings);
+    return form.model !== saved.model || form.provider !== saved.provider;
   }, [form, settings]);
 
   const runtimeDirty = useMemo(() => {
@@ -834,14 +806,6 @@ export function SettingsView({
     const current = studentModeFormFromPayload(settings);
     return JSON.stringify(studentModeForm) !== JSON.stringify(current);
   }, [settings, studentModeForm]);
-
-  const configuredModelProviderOptions = useMemo(
-    () =>
-      settings?.providers
-        .filter((provider) => provider.configured && provider.model_selectable !== false)
-        .map((provider) => ({ name: provider.name, label: provider.label })) ?? [],
-    [settings],
-  );
 
   const hasPendingRestart = useMemo(
     () =>
@@ -905,85 +869,38 @@ export function SettingsView({
     [applyPayload, onNativeEngineRestart, settings],
   );
 
-  const saveModelSettings = async () => {
-    if (!settings || !modelDirty || saving) return;
+  const runModelUpdate = async (
+    update: (current: SettingsPayload) => Promise<SettingsPayload>,
+  ): Promise<boolean> => {
+    if (!settings || saving) return false;
     setSaving(true);
     try {
-      const selectedPreset = settings.model_presets.find((preset) => preset.name === form.modelPreset);
-      let payload: SettingsPayload;
-      if (selectedPreset && !selectedPreset.is_default) {
-        payload = await updateModelConfiguration(token, {
-          name: selectedPreset.name,
-          label: form.presetLabel.trim(),
-          model: form.model,
-          provider: form.provider,
-          ...(form.contextWindowTokens !== selectedPreset.context_window_tokens
-            ? { contextWindowTokens: form.contextWindowTokens }
-            : {}),
-        });
-      } else {
-        const defaultModel = defaultPreset(settings)?.model ?? settings.agent.model;
-        const defaultProvider = editableDefaultProvider(settings);
-        const defaultContextWindowTokens = normalizeContextWindowTokens(
-          defaultPreset(settings)?.context_window_tokens ?? settings.agent.context_window_tokens,
-        );
-        payload = await updateSettings(token, {
-          modelPreset: form.modelPreset,
-          ...(form.model !== defaultModel ? { model: form.model } : {}),
-          ...(form.provider !== defaultProvider ? { provider: form.provider } : {}),
-          ...(form.contextWindowTokens !== defaultContextWindowTokens
-            ? { contextWindowTokens: form.contextWindowTokens }
-            : {}),
-        });
-      }
+      const payload = await update(settings);
       applyPayload(payload);
       onModelNameChange(payload.agent.model || null);
       setError(null);
+      return true;
     } catch (err) {
       setError((err as Error).message);
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
-  const openModelConfigurationDialog = () => {
-    if (!settings) return;
-    const currentProvider = settings.agent.provider;
-    const provider =
-      configuredModelProviderOptions.find((option) => option.name === currentProvider)?.name ??
-      configuredModelProviderOptions[0]?.name ??
-      "";
-    setModelConfigurationForm({
-      label: "",
-      provider,
-      model: "",
-    });
-    setModelConfigurationOpen(true);
-  };
+  const selectModel = (ref: ModelRef) =>
+    runModelUpdate((current) => applyModelSelection(token, current, ref));
 
-  const handleCreateModelConfiguration = async () => {
-    if (modelConfigurationSaving) return;
-    const label = modelConfigurationForm.label.trim();
-    const provider = modelConfigurationForm.provider.trim();
-    const model = modelConfigurationForm.model.trim();
-    if (!label || !provider || !model) return;
-    setModelConfigurationSaving(true);
-    try {
-      const payload = await createModelConfiguration(token, {
-        label,
-        provider,
-        model,
-      });
-      applyPayload(payload);
-      onModelNameChange(payload.agent.model || null);
-      setModelConfigurationOpen(false);
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setModelConfigurationSaving(false);
-    }
-  };
+  const saveModelOptions = (options: ModelOptions) =>
+    runModelUpdate((current) => {
+      const name = modelPresetValue(current);
+      return current.model_presets.some((preset) => preset.name === name && !preset.is_default)
+        ? updateModelConfiguration(token, { name, ...options })
+        : updateSettings(token, options);
+    });
+
+  const deleteModel = (name: string) =>
+    runModelUpdate(() => deleteModelConfiguration(token, name));
 
   const saveRuntimeSettings = async () => {
     if (!settings || !runtimeDirty || saving) return;
@@ -1521,6 +1438,13 @@ export function SettingsView({
       case "overview":
         return (
           <OverviewSettings
+            theme={theme}
+            channels={nanobotFeatures?.features?.filter((f) => f.type === "channel" && f.name !== "websocket" && f.enabled).map((f) => f.display_name)}
+            onOpenMessengers={() => {
+              setAppsKindFilter("channels");
+              setAppsQuery("");
+              selectSection("apps");
+            }}
             settings={settings}
             requiresRestart={hasPendingRestart}
             showBrandLogos={localPrefs.brandLogos}
@@ -1556,7 +1480,7 @@ export function SettingsView({
             onToggleProviderKeyEditing={toggleProviderKeyEditing}
             onSaveProvider={saveProvider}
             onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
-            onSaveModel={saveModelSettings}
+            onSaveModel={() => void selectModel({ provider: form.provider, model: form.model })}
             nanobotFeatures={nanobotFeatures}
             nanobotFeaturesLoading={nanobotFeaturesLoading}
             nanobotFeatureAction={nanobotFeatureAction}
@@ -1581,16 +1505,19 @@ export function SettingsView({
           <div className="space-y-8">
             <ModelsSettings
               token={token}
-              form={form}
-              setForm={setForm}
               settings={settings}
-              dirty={modelDirty}
               saving={saving}
               showBrandLogos={localPrefs.brandLogos}
               providerSaving={providerSaving}
               onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
-              onSave={saveModelSettings}
-              onCreateConfiguration={openModelConfigurationDialog}
+              onSelectModel={selectModel}
+              onSaveModelOptions={(options) => void saveModelOptions(options)}
+              onDeleteModel={(name) => void deleteModel(name)}
+              onAddProvider={() =>
+                document
+                  .getElementById(ADD_PROVIDER_SECTION_ID)
+                  ?.scrollIntoView?.({ behavior: "smooth", block: "start" })
+              }
             />
             <ProvidersSettings
               settings={settings}
@@ -1712,6 +1639,10 @@ export function SettingsView({
             onQueryChange={setAppsQuery}
             onFilterChange={setAppsKindFilter}
             onCliAction={handleCliAppAction}
+            onMessengerSaved={(payload) => {
+              setNanobotFeatures(payload);
+              setPendingRestartSections((prev) => ({ ...prev, runtime: true }));
+            }}
             onNanobotAction={handleNanobotFeatureAction}
             onMcpAction={handleMcpPresetAction}
             onDismissStatus={() => {
@@ -1852,17 +1783,6 @@ export function SettingsView({
           settings?.providers.find((item) => item.name === providerOAuth.flow?.provider)?.label
         }
       />
-      <NewModelConfigurationDialog
-        open={modelConfigurationOpen}
-        draft={modelConfigurationForm}
-        providers={configuredModelProviderOptions}
-        saving={modelConfigurationSaving}
-        showProviderLogos={localPrefs.brandLogos}
-        onOpenChange={setModelConfigurationOpen}
-        onChangeDraft={setModelConfigurationForm}
-        onSave={handleCreateModelConfiguration}
-      />
-
       <NanobotFeatureInstallDialog
         feature={nanobotFeatureConfirm}
         installing={nanobotFeatureAction === `enable:${nanobotFeatureConfirm?.name ?? ""}`}

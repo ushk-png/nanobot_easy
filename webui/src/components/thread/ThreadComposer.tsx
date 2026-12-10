@@ -2021,7 +2021,7 @@ export function ThreadComposer({
                 providerLabel={modelProviderLabel}
                 needsSetup={modelNeedsSetup}
                 isHero={isHero}
-                onClick={modelNeedsSetup ? onModelBadgeClick : undefined}
+                onClick={onModelBadgeClick}
               />
             ) : null}
             {showVoiceButton ? (
@@ -2397,6 +2397,7 @@ function ComposerModelBadge({
         )}
       </span>
       <span className="truncate">{label}</span>
+      {interactive && !needsSetup ? <ChevronDown className="h-3 w-3 shrink-0" aria-hidden /> : null}
     </Container>
   );
 }

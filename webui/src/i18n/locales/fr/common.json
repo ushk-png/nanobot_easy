@@ -257,11 +257,19 @@
       "exporting": "Exportation..."
     },
     "byok": {
+      "apiKeyOptionalPlaceholder": "Seulement si le serveur a une clé",
+      "apiBaseInvalid": "Saisissez l'adresse complète sans espaces, par ex. http://192.168.0.10:8000/v1",
+      "connectionChecking": "Vérification de la connexion...",
+      "connectionOk": "Connecté · {{total}} modèles",
+      "connectionUnauthorized": "Le serveur a refusé la clé API. Saisissez la clé définie sur ce serveur.",
+      "connectionUnreachable": "Serveur injoignable. Vérifiez l'adresse et le port, qu'il est démarré et qu'il accepte les connexions d'autres ordinateurs.",
+      "connectionNotFound": "Aucune liste de modèles à cette adresse. Vérifiez qu'elle se termine par /v1.",
+      "connectionFailed": "Le serveur n'a pas renvoyé de liste de modèles.",
       "description": "Utilisez vos propres clés de fournisseur. Nanobot lit ces valeurs depuis la configuration actuelle, et seuls les fournisseurs configurés peuvent être sélectionnés dans Général.",
       "configured": "Configuré",
       "notConfigured": "Non configuré",
       "configuredSection": "Configurés",
-      "notConfiguredSection": "Non configurés",
+      "notConfiguredSection": "Ajouter un fournisseur de modèles",
       "showMore": "Afficher {{count}} de plus",
       "showLess": "Afficher moins",
       "apiKey": "API key",
@@ -349,6 +357,26 @@
       "missingCredential": "Configura este proveedor antes de activar la generación de imágenes."
     },
     "models": {
+      "reasoningHelp": "Durée de réflexion du modèle utilisé avant de répondre.",
+      "savedModels": "Modèles enregistrés",
+      "delete": "Supprimer",
+      "confirmDelete": "Confirmer la suppression",
+      "inUse": "Utilisé actuellement",
+      "inUseHelp": "Modèle par défaut enregistré pour les nouvelles réponses. Un changement temporaire avec /model dans le chat n'apparaît pas ici.",
+      "inUseBadge": "Utilisé",
+      "change": "Changer de modèle",
+      "recent": "Utilisés récemment",
+      "others": "Choisir un autre modèle",
+      "signInNeeded": "Connexion requise",
+      "setupNeeded": "Configuration requise",
+      "savedOnly": "Les modèles enregistrés sont affichés. Saisissez un ID de modèle pour en utiliser un autre.",
+      "selected": "Sélection : {{model}} · {{provider}}",
+      "applied": "Modifié. Appliqué à partir du prochain message.",
+      "pickHint": "Choisissez le modèle à utiliser.",
+      "apply": "Utiliser ce modèle",
+      "advanced": "Avancé",
+      "reasoningEffort": "Effort de raisonnement",
+      "reasoningDefault": "par défaut",
       "selectModel": "Choisir un modèle",
       "addConfiguration": "Ajouter une configuration",
       "newConfiguration": "Nouvelle configuration de modèle",
@@ -793,7 +821,26 @@
     "closed": "Déconnecté",
     "error": "Erreur de connexion"
   },
+  "messengerSetup": {
+    "quick": "Réglages fréquents",
+    "configure": "Configurer une messagerie",
+    "appearance": "Langue et apparence",
+    "getToken": "Obtenir un jeton auprès de {{name}}",
+    "botToken": "Jeton du bot",
+    "appToken": "Jeton d’application",
+    "verify": "Vérifier et enregistrer",
+    "installAndVerify": "Vérifier, installer le module et enregistrer",
+    "saved": "Identifiants vérifiés et enregistrés. Redémarrez la passerelle pour les appliquer.",
+    "other": "Activez le canal puis suivez sa procédure de connexion ou d’appairage.",
+    "optional": "Configurer les messageries et les outils",
+    "start": "Commencer à discuter"
+  },
   "thread": {
+    "modelPicker": {
+      "scope": "Ce modèle sera utilisé par défaut pour les prochaines réponses dans toutes les conversations.",
+      "search": "Rechercher un modèle",
+      "empty": "Aucun modèle trouvé"
+    },
     "loadingConversation": "Chargement de la conversation…",
     "empty": {
       "greetings": {

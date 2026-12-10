@@ -141,6 +141,8 @@ def should_autocontinue_sustained_goal(
         return True
     if str((message_metadata or {}).get("original_command") or "").strip() == "/goal":
         return True
+    if " ".join((user_message or "").casefold().split()) == "start the goal":
+        return True
     goal = parse_goal_state(goal_state_raw(session_metadata)) or {}
     return message_confirms_sustained_goal(
         user_message or "", objective=str(goal.get("objective") or ""),

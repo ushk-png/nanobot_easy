@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from nanobot.session.manager import Session, SessionManager
 
 
@@ -99,6 +101,19 @@ def test_delete_session_cleans_legacy_file(tmp_path: Path, monkeypatch) -> None:
 
     assert sm.delete_session(key) is True
     assert not legacy_path.exists(), "legacy session file should have been removed"
+
+
+@pytest.mark.parametrize("global_legacy", [False, True])
+def test_delete_session_preserves_colliding_legacy_owner(tmp_path: Path, monkeypatch, global_legacy):
+    legacy = tmp_path / "legacy"
+    monkeypatch.setattr("nanobot.session.manager.get_legacy_sessions_dir", lambda: legacy)
+    manager = SessionManager(tmp_path / "workspace")
+    directory = legacy if global_legacy else manager.sessions_dir
+    path = _write_legacy_session(directory, "cli:a:b", ["user"])
+    assert not manager.delete_session("cli:a_b")
+    assert path.exists()
+    assert manager.delete_session("cli:a:b")
+    assert not path.exists()
 
 
 def test_delete_session_cleans_both_locations(tmp_path: Path, monkeypatch) -> None:

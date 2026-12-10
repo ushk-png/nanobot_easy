@@ -1165,3 +1165,102 @@ async def test_action_log_is_kept_when_saving_the_merged_store_fails(tmp_path, m
     assert [job.name for job in retry.list_jobs(include_disabled=True)] == ["queued"]
     assert action_log.read_text() == ""
     retry.stop()
+
+
+@pytest.mark.asyncio
+async def test_manual_job_finishing_after_stop_keeps_scheduler_stopped(tmp_path):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def callback(job):
+        entered.set()
+        await release.wait()
+
+    service = CronService(tmp_path / "jobs.json", on_job=callback)
+    job = service.add_job("manual", CronSchedule(kind="every", every_ms=60_000), "run", **_bound_chat())
+    await service.start()
+    task = asyncio.create_task(service.run_job(job.id))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert not await service.run_job(job.id)
+        service.stop()
+        release.set()
+        assert await asyncio.wait_for(task, timeout=2)
+        assert service._timer_task is None
+        assert not service._running
+        assert service.get_job(job.id).state.last_status == "ok"
+    finally:
+        release.set()
+        service.stop()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_slow_job_does_not_block_later_job_and_disabled_job_is_skipped(tmp_path):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    later_ran = asyncio.Event()
+    calls = []
+
+    async def callback(job):
+        calls.append(job.name)
+        if job.name == "slow":
+            service.enable_job(disabled.id, enabled=False)
+            entered.set()
+            await release.wait()
+        elif job.name == "later":
+            later_ran.set()
+
+    service = CronService(tmp_path / "jobs.json", on_job=callback)
+    for name in ("slow", "disabled", "later"):
+        service.add_job(name, CronSchedule(kind="every", every_ms=60_000), "run", **_bound_chat(name))
+    await service.start()
+    try:
+        jobs = {job.name: job for job in service.list_jobs()}
+        disabled = jobs["disabled"]
+        now = int(time.time() * 1000)
+        jobs["slow"].state.next_run_at_ms = now - 1000
+        disabled.state.next_run_at_ms = now - 1000
+        jobs["later"].state.next_run_at_ms = now + 100
+        service._save_store()
+        service._arm_timer()
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        await asyncio.wait_for(later_ran.wait(), timeout=2)
+        assert calls == ["slow", "later"]
+    finally:
+        release.set()
+        service.stop()
+        await asyncio.gather(*service._scheduled_jobs.values(), return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_external_job_runs_while_manual_callback_waits(tmp_path):
+    entered, release, later = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def callback(job):
+        if job.name == "slow":
+            entered.set()
+            await release.wait()
+        else:
+            later.set()
+
+    path = tmp_path / "jobs.json"
+    service = CronService(path, on_job=callback, max_sleep_ms=20)
+    writer = CronService(path)
+    slow = writer.add_job("slow", CronSchedule(kind="every", every_ms=60_000), "run", **_bound_chat())
+    await service.start()
+    task = asyncio.create_task(service.run_job(slow.id))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        writer.enable_job(slow.id, False)
+        writer.add_job("later", CronSchedule(kind="at", at_ms=int(time.time()*1000)+100), "run", **_bound_chat())
+        await asyncio.wait_for(later.wait(), 2)
+        release.set()
+        assert await task
+        saved = writer.get_job(slow.id)
+        assert not saved.enabled and saved.state.next_run_at_ms is None
+        assert saved.state.last_status == "ok" and len(saved.state.run_history) == 1
+    finally:
+        release.set()
+        await task
+        service.stop()

@@ -286,15 +286,91 @@ describe("ThreadShell", () => {
     expect(await screen.findByTestId("composer-model-logo-openai_codex")).toBeInTheDocument();
   });
 
+  it("changes the default from the welcome composer without losing the draft", async () => {
+    const client = makeClient();
+    const settings = modelSettings("current-model", "deepseek");
+    const updated = modelSettings("next-model", "deepseek");
+    settings.providers.push({ name: "offline", label: "Offline", configured: false });
+    settings.providers.push({ name: "voice", label: "Voice only", configured: true, model_selectable: false });
+    const onApplied = vi.fn();
+    let failSave = true;
+    const fetch = vi.fn(async (input: string) => {
+      if (input.startsWith("/api/settings/provider-models?provider=deepseek")) {
+        return httpJson({ status: "available", models: [{ id: "next-model" }] });
+      }
+      if (input.startsWith("/api/settings/model-configurations/create?")) {
+        if (failSave) return { ok: false, status: 409, text: async () => "Settings changed" };
+        return httpJson(updated);
+      }
+      return { ok: false, status: 404 };
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(wrap(client, <ThreadShell session={null} title="Home" onToggleSidebar={() => {}}
+      settingsSnapshot={settings} onModelApplied={onApplied} />));
+
+    const draft = screen.getByRole("textbox", { name: "Message input" });
+    fireEvent.change(draft, { target: { value: "my draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "current-model" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.queryByRole("option", { name: "Offline" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("option", { name: "Voice only" })).not.toBeInTheDocument();
+    const search = dialog.getByRole("textbox", { name: "Search models" });
+    fireEvent.change(search, { target: { value: "invented-id" } });
+    expect(dialog.queryByRole("radio")).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(await dialog.findByRole("radio", { name: "next-model" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Use this model" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Settings changed");
+    expect(onApplied).not.toHaveBeenCalled();
+    failSave = false;
+    fireEvent.click(dialog.getByRole("button", { name: "Use this model" }));
+    expect(await screen.findByRole("button", { name: "next-model" })).toBeInTheDocument();
+    expect(onApplied).toHaveBeenCalledWith(updated);
+    expect(draft).toHaveValue("my draft");
+    expect(client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("can recover from an unconfigured model inside an existing chat", async () => {
+    const client = makeClient();
+    const settings = modelSettings("old-model", "deepseek");
+    settings.providers = [
+      { name: "deepseek", label: "DeepSeek", configured: false },
+      { name: "ollama", label: "Ollama", configured: true },
+    ];
+    settings.model_presets.push({
+      ...settings.model_presets[0], name: "local", model: "local-model",
+      provider: "ollama", active: false, is_default: false,
+    });
+    const fetch = vi.fn(async (input: string) => {
+      if (input.includes("provider-models?provider=ollama")) {
+        return httpJson({ status: "available", catalog_kind: "local", models: [{ id: "local-model" }, { id: "another-local-model" }] });
+      }
+      if (input.includes("settings/update?model_preset=local")) {
+        return httpJson({
+          ...settings,
+          agent: { ...settings.agent, model: "local-model", model_preset: "local", provider: "ollama", resolved_provider: "ollama" },
+        });
+      }
+      return { ok: false, status: 404 };
+    });
+    vi.stubGlobal("fetch", fetch);
+    const onApplied = vi.fn();
+    render(wrap(client, <ThreadShell session={session("existing")} title="Chat"
+      onToggleSidebar={() => {}} settingsSnapshot={settings} onModelApplied={onApplied} />));
+    fireEvent.click(await screen.findByRole("button", { name: "Model not configured" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByRole("radio", { name: "another-local-model" })).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("radio", { name: "local-model" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Use this model" }));
+    await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+    expect(client.sendMessage).not.toHaveBeenCalled();
+  });
+
   it("opens model settings from the unconfigured model badge", async () => {
     const client = makeClient();
     const settings = modelSettings("openai-codex/gpt-5.1-codex", "openai_codex");
     settings.agent.has_api_key = false;
-    settings.providers = settings.providers.map((provider) =>
-      provider.name === "openai_codex"
-        ? { ...provider, auth_type: "oauth", configured: false }
-        : provider,
-    );
+    settings.providers = settings.providers.map((provider) => ({ ...provider, configured: false }));
     const onOpenModelSettings = vi.fn();
 
     render(

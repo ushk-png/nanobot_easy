@@ -113,6 +113,26 @@
       "voiceInput": "Voice input"
     },
     "models": {
+      "reasoningHelp": "How long the model in use thinks before answering.",
+      "savedModels": "Saved models",
+      "delete": "Delete",
+      "confirmDelete": "Confirm delete",
+      "inUse": "In use now",
+      "inUseHelp": "The saved default for new replies. A temporary /model switch in chat is not shown here.",
+      "inUseBadge": "In use",
+      "change": "Change model",
+      "recent": "Recently used",
+      "others": "Choose another model",
+      "signInNeeded": "Sign in required",
+      "setupNeeded": "Setup required",
+      "savedOnly": "Saved models are listed. Type a model ID to use another one.",
+      "selected": "Selected: {{model}} · {{provider}}",
+      "applied": "Changed. It applies from the next message.",
+      "pickHint": "Pick a model to change to.",
+      "apply": "Use this model",
+      "advanced": "Advanced",
+      "reasoningEffort": "Reasoning effort",
+      "reasoningDefault": "default",
       "selectModel": "Select model",
       "addConfiguration": "Add configuration",
       "newConfiguration": "New model configuration",
@@ -372,6 +392,14 @@
       "exporting": "Exporting..."
     },
     "byok": {
+      "apiKeyOptionalPlaceholder": "Only if the server has a key set",
+      "apiBaseInvalid": "Enter the full address without spaces, like http://192.168.0.10:8000/v1",
+      "connectionChecking": "Checking the connection...",
+      "connectionOk": "Connected · {{total}} models",
+      "connectionUnauthorized": "The server refused the API key. Enter the key set on that server.",
+      "connectionUnreachable": "Could not reach the server. Check the address and port, that the server is running, and that it accepts connections from other computers.",
+      "connectionNotFound": "No model list at this address. Check that it ends with /v1.",
+      "connectionFailed": "The server did not return a model list.",
       "description": "Bring your own provider keys. Nanobot reads these values from the current config and only configured providers can be selected in General.",
       "oauth": {
         "loginTimedOut": "Sign-in didn't finish in time. Check whether you completed it in the browser, then try again."
@@ -379,7 +407,7 @@
       "configured": "Configured",
       "notConfigured": "Not configured",
       "configuredSection": "Configured",
-      "notConfiguredSection": "Not configured",
+      "notConfiguredSection": "Add model provider",
       "showMore": "Show {{count}} more",
       "showLess": "Show fewer",
       "apiKey": "API key",
@@ -793,7 +821,26 @@
     "closed": "Disconnected",
     "error": "Connection error"
   },
+  "messengerSetup": {
+    "quick": "Frequent settings",
+    "configure": "Set up a messenger",
+    "appearance": "Language and appearance",
+    "getToken": "Get a token from {{name}}",
+    "botToken": "Bot token",
+    "appToken": "App token",
+    "verify": "Verify and save",
+    "installAndVerify": "Verify, install support and save",
+    "saved": "Credentials verified and saved. Restart the gateway to apply.",
+    "other": "Enable the channel, then complete its sign-in or pairing procedure.",
+    "optional": "Set up messengers and tools",
+    "start": "Start chatting"
+  },
   "thread": {
+    "modelPicker": {
+      "scope": "Changes the default model for future replies across all chats.",
+      "search": "Search models",
+      "empty": "No models found"
+    },
     "loadingConversation": "Loading conversation…",
     "empty": {
       "greetings": {

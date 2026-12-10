@@ -25,6 +25,7 @@ from nanobot.session.manager import (
     _message_preview_text,
     _metadata_title,
 )
+from nanobot.webui.thread_paths import thread_path
 
 _INDEX_VERSION = 2
 _INDEX_FILENAME = ".webui_session_index.json"
@@ -167,12 +168,8 @@ def _preview_from_messages(messages: list[dict[str, Any]]) -> str:
 
 
 def _webui_activity_paths(session_key: str) -> list[Path]:
-    stem = SessionManager.safe_key(session_key)
-    webui_dir = get_webui_dir()
-    return [
-        webui_dir / f"{stem}.jsonl",
-        webui_dir / f"{stem}.json",
-    ]
+    root = get_webui_dir()
+    return [thread_path(root, session_key, suffix) for suffix in (".jsonl", ".json")]
 
 
 def _webui_activity_signature(session_key: str) -> dict[str, int]:

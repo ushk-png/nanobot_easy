@@ -1656,6 +1656,10 @@ function Shell({
                 onWorkspaceScopeChange={applyWorkspaceScope}
                 settingsSnapshot={settingsSnapshot}
                 onOpenModelSettings={onOpenModelSettings}
+                onModelApplied={(next) => {
+                  setSettingsSnapshot(next);
+                  onModelNameChange(next.agent.model || null);
+                }}
                 onOpenApps={onOpenApps}
                 onOpenTools={onOpenTools}
                 onOpenSkills={onOpenSkills}
@@ -1665,7 +1669,18 @@ function Shell({
             {view !== "chat" && (
               <div className="absolute inset-0 flex flex-col">
                 {settingsInitialSection === "easy-setup" ? (
-                  <OnboardingWizardPage onDone={onBackToChat} />
+                  <OnboardingWizardPage
+                    onDone={(saved) => {
+                      setSettingsSnapshot(saved);
+                      onModelNameChange(saved.agent.model);
+                      onBackToChat();
+                    }}
+                    onOpenSettings={(saved) => {
+                      setSettingsSnapshot(saved);
+                      onModelNameChange(saved.agent.model);
+                      onOpenSettings("overview");
+                    }}
+                  />
                 ) : (
                 <SettingsView
                   theme={theme}

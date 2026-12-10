@@ -1041,6 +1041,36 @@ async def test_nanobot_feature_routes_require_token_and_enable(
 
 
 @pytest.mark.asyncio
+async def test_messenger_setup_validates_before_enabling(bus, tmp_path, monkeypatch):
+    from nanobot import optional_features
+    from nanobot.config import loader
+    from nanobot.webui import messenger_setup
+
+    path = tmp_path / "config.json"
+    path.write_text('{"channels":{"telegram":{"allowFrom":["user"]}}}')
+    monkeypatch.setattr(loader, "_current_config_path", path)
+    monkeypatch.setattr(optional_features, "optional_dependency_groups", lambda: {})
+    channel = _ch(bus, session_manager=_seed_session(tmp_path), port=_free_port())
+    token = channel.gateway.tokens.issue_token(300, api_token=True)
+    route = "/api/settings/nanobot-features/enable"
+    request = _FakeReq({
+        "Authorization": f"Bearer {token}",
+        "X-Nanobot-Messenger-Credentials": '{"token":"123:private"}',
+    }, path=route + "?name=telegram")
+    dispatch = channel.gateway.http.settings_routes.dispatch
+    monkeypatch.setattr(messenger_setup, "_check", lambda *_: {"ok": False})
+    response = await dispatch(_REMOTE, request, route)
+    assert response.status_code == 400 and b"123:private" not in response.body
+    assert "token" not in json.loads(path.read_text())["channels"]["telegram"]
+    monkeypatch.setattr(messenger_setup, "_check", lambda *_: {"ok": True})
+    response = await dispatch(_REMOTE, request, route)
+    assert response.status_code == 200 and b"123:private" not in response.body
+    assert json.loads(response.body)["requires_restart"]
+    stored = json.loads(path.read_text())["channels"]["telegram"]
+    assert stored == {"token": "123:private", "enabled": True, "allowFrom": ["user"]}
+
+
+@pytest.mark.asyncio
 async def test_nanobot_feature_remote_install_requires_opt_in(
     bus: MagicMock,
     tmp_path: Path,
@@ -1579,7 +1609,9 @@ async def test_session_delete_removes_file(
 
         path = sm._get_session_path("websocket:doomed")
         assert path.exists()
-        webui_path = tmp_path / "webui" / f"{SessionManager.safe_key('websocket:doomed')}.jsonl"
+        from nanobot.webui.transcript import webui_transcript_path
+
+        webui_path = webui_transcript_path("websocket:doomed")
         assert webui_path.is_file()
         resp = await _http_get(
             "http://127.0.0.1:29903/api/sessions/websocket:doomed/delete",

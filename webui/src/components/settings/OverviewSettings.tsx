@@ -10,6 +10,8 @@ import {
   ImageIcon,
   Loader2,
   Mic,
+  MessageCircle,
+  Palette,
   Server,
   type LucideIcon,
 } from "lucide-react";
@@ -21,6 +23,7 @@ import { checkVersion } from "@/lib/api";
 import { providerBrand, providerDisplayLabel } from "@/lib/provider-brand";
 import { shortWorkspacePath } from "@/lib/workspace";
 import type { SettingsPayload } from "@/lib/types";
+import { supportedLocales } from "@/i18n/config";
 import { useClient } from "@/providers/ClientProvider";
 
 import { DEFAULT_TRANSCRIPTION_SETTINGS, settingsProviderConfigured } from "@/components/settings/settings-helpers";
@@ -28,17 +31,23 @@ import { SettingsGroup, SettingsSectionTitle } from "@/components/settings/setti
 import type { SettingsSectionKey } from "@/components/settings/SettingsView";
 
 export function OverviewSettings({
+  theme,
+  channels,
+  onOpenMessengers,
   settings,
   requiresRestart,
   onSelectSection,
   showBrandLogos,
 }: {
+  theme: "light" | "dark";
+  channels?: string[];
+  onOpenMessengers: () => void;
   settings: SettingsPayload;
   requiresRestart: boolean;
   onSelectSection: (section: SettingsSectionKey) => void;
   showBrandLogos: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
   const activePreset = settings.agent.model_preset || "default";
   const activeProvider = settings.agent.resolved_provider ?? settings.agent.provider;
@@ -110,23 +119,27 @@ export function OverviewSettings({
   return (
     <div className="space-y-7">
       <section>
-        <TokenUsageHeatmap usage={settings.usage} timeZone={settings.agent.timezone} />
-      </section>
-
-      <section>
-        <SettingsSectionTitle>{tx("settings.sections.ai", "AI")}</SettingsSectionTitle>
+        <SettingsSectionTitle>{t("messengerSetup.quick")}</SettingsSectionTitle>
         <SettingsGroup>
           <OverviewListRow
             icon={Bot}
             valueLogoProvider={activeProvider}
-            title={tx("settings.overview.model", "Current model")}
+            title={t("settings.models.change")}
             value={activeModelValue}
             caption={activeModelCaption}
             showBrandLogos={showBrandLogos}
             onClick={() => onSelectSection("models")}
           />
+          <OverviewListRow icon={MessageCircle} title={t("messengerSetup.configure")}
+            value={channels?.join(", ") || (channels ? tx("settings.values.notConfigured", "Not configured") : "—")}
+            onClick={onOpenMessengers} />
+          <OverviewListRow icon={Palette} title={t("messengerSetup.appearance")}
+            value={[supportedLocales.find((l) => l.code === i18n.resolvedLanguage)?.nativeLabel, t(`settings.values.${theme}`)].filter(Boolean).join(" · ")}
+            onClick={() => onSelectSection("appearance")} />
         </SettingsGroup>
       </section>
+
+      <section><TokenUsageHeatmap usage={settings.usage} timeZone={settings.agent.timezone} /></section>
 
       <section>
         <SettingsSectionTitle>{tx("settings.sections.capabilities", "Capabilities")}</SettingsSectionTitle>
@@ -356,7 +369,7 @@ export function OverviewListRow({
   valueLogoProvider?: string | null;
   title: string;
   value: string;
-  caption: string;
+  caption?: string;
   showBrandLogos?: boolean;
   onClick: () => void;
 }) {
@@ -369,7 +382,7 @@ export function OverviewListRow({
       <OverviewRowIcon icon={Icon} />
       <span className="min-w-0 flex-1">
         <span className="block text-[14px] font-medium leading-5 text-foreground">{title}</span>
-        <span className="mt-0.5 block truncate text-[12px] leading-5 text-muted-foreground">{caption}</span>
+        {caption ? <span className="mt-0.5 block truncate text-[12px] leading-5 text-muted-foreground">{caption}</span> : null}
       </span>
       <span className="ml-auto flex min-w-0 max-w-[48%] items-center gap-2">
         <OverviewValueLogo provider={valueLogoProvider} showBrandLogos={showBrandLogos} />

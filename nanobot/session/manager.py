@@ -829,8 +829,9 @@ class SessionManager:
 
         Returns True if at least one JSONL file was found and unlinked.
         """
+        current_path = self._get_session_path(key)
         paths = [
-            self._get_session_path(key),
+            current_path,
             self._get_legacy_lossy_path(key),
             self._get_legacy_session_path(key),
         ]
@@ -838,6 +839,8 @@ class SessionManager:
         deleted = False
         for path in paths:
             if not path.exists():
+                continue
+            if path != current_path and self._stored_key_for_path(path) != key:
                 continue
             try:
                 path.unlink()

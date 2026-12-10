@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from websockets.http11 import Request as WsRequest
@@ -17,13 +18,14 @@ from websockets.http11 import Response
 
 from nanobot.agent.tools.mcp import request_mcp_reload
 from nanobot.bus.queue import MessageBus
-from nanobot.config.loader import load_config
+from nanobot.config.loader import ConfigConflictError, load_config
 from nanobot.optional_features import OptionalFeatureError
 from nanobot.webui.cli_apps_api import cli_apps_action, cli_apps_payload
 from nanobot.webui.http_utils import case_insensitive_header
 from nanobot.webui.http_utils import is_local_browser_request as _is_local_browser_request
 from nanobot.webui.http_utils import query_first as _query_first
 from nanobot.webui.mcp_presets_api import mcp_presets_settings_action
+from nanobot.webui.messenger_setup import verified_credentials
 from nanobot.webui.nanobot_features_api import nanobot_features_action, nanobot_features_payload
 from nanobot.webui.settings_api import (
     WebUISettingsError,
@@ -32,6 +34,7 @@ from nanobot.webui.settings_api import (
     create_model_configuration,
     decorate_settings_payload,
     delete_agent_profile,
+    delete_model_configuration,
     login_oauth_provider,
     logout_oauth_provider,
     provider_models_payload,
@@ -83,7 +86,9 @@ class WebUISettingsRouter:
         error_response: Callable[[int, str | None], Response],
         runtime_surface: str,
         runtime_capabilities: dict[str, Any],
+        workspace_path: Path | None = None,
     ) -> None:
+        self._workspace_path = workspace_path
         self.bus = bus
         self.logger = logger
         self._check_api_token = check_api_token
@@ -105,6 +110,8 @@ class WebUISettingsRouter:
             return self._handle_settings_model_configuration_create(request)
         if path == "/api/settings/model-configurations/update":
             return self._handle_settings_model_configuration_update(request)
+        if path == "/api/settings/model-configurations/delete":
+            return self._handle_settings_model_configuration_delete(request)
         if path == "/api/settings/provider/update":
             return self._handle_settings_provider_update(request)
         if path == "/api/settings/provider-models":
@@ -247,6 +254,17 @@ class WebUISettingsRouter:
             return self._unauthorized()
         try:
             payload = create_model_configuration(self._query(request))
+        except WebUISettingsError as e:
+            return self._error_response(e.status, e.message)
+        return self._json_response(self._with_restart_state(payload))
+
+    def _handle_settings_model_configuration_delete(self, request: WsRequest) -> Response:
+        if not self._authorized(request):
+            return self._unauthorized()
+        try:
+            payload = delete_model_configuration(
+                self._query(request), workspace=self._workspace_path
+            )
         except WebUISettingsError as e:
             return self._error_response(e.status, e.message)
         return self._json_response(self._with_restart_state(payload))
@@ -449,13 +467,21 @@ class WebUISettingsRouter:
         if not self._authorized(request):
             return self._unauthorized()
         try:
+            options = {}
+            raw = case_insensitive_header(request.headers, "X-Nanobot-Messenger-Credentials")
+            if raw and action == "enable":
+                name = _query_first(self._query(request), "name") or ""
+                options["credentials"] = await asyncio.to_thread(verified_credentials, name, raw)
             payload = await asyncio.to_thread(
                 nanobot_features_action,
                 action,
                 self._query(request),
                 allow_install=action != "enable"
                 or self._allow_feature_package_install(connection, request),
+                **options,
             )
+        except ConfigConflictError:
+            raise
         except OptionalFeatureError as e:
             return self._error_response(e.status, e.message)
         except Exception as e:
@@ -488,6 +514,8 @@ class WebUISettingsRouter:
                 self._parse_mcp_settings_query(request),
                 reload_mcp=lambda: request_mcp_reload(self.bus),
             )
+        except ConfigConflictError:
+            raise
         except Exception as e:
             status = getattr(e, "status", 500)
             message = getattr(e, "message", str(e))

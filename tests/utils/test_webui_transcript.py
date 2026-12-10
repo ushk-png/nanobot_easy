@@ -699,6 +699,52 @@ def test_backfill_does_not_misalign_when_session_only_has_transcript_tail(
     ]
 
 
+def _backfilled(tmp_path, monkeypatch, answers: list[str], session: list[tuple[str, str]]):
+    monkeypatch.setattr("nanobot.config.paths.get_data_dir", lambda: tmp_path)
+    key = "websocket:t-match"
+    for answer in answers:
+        append_transcript_object(key, {"event": "message", "chat_id": "t-match", "text": answer})
+        append_transcript_object(key, {"event": "turn_end", "chat_id": "t-match"})
+    out = build_webui_thread_response(
+        key,
+        session_messages=[{"role": role, "content": text} for role, text in session],
+    )
+    assert out is not None
+    return [(message["role"], message["content"]) for message in out["messages"]]
+
+
+def test_backfill_matches_final_answer_when_session_keeps_progress_text(
+    tmp_path, monkeypatch
+) -> None:
+    session = [
+        ("user", "q1"), ("assistant", "looking"), ("assistant", "done one"),
+        ("user", "q2"), ("assistant", "done two"),
+    ]
+    assert _backfilled(tmp_path, monkeypatch, ["done one", "done two"], session) == [
+        ("user", "q1"), ("assistant", "done one"),
+        ("user", "q2"), ("assistant", "done two"),
+    ]
+
+
+def test_backfill_pairs_repeated_answers_in_order(tmp_path, monkeypatch) -> None:
+    session = [("user", "q1"), ("assistant", "4"), ("user", "q2"), ("assistant", "4")]
+    assert _backfilled(tmp_path, monkeypatch, ["4", "4"], session) == [
+        ("user", "q1"), ("assistant", "4"), ("user", "q2"), ("assistant", "4"),
+    ]
+
+
+def test_backfill_leaves_repeated_answers_alone_when_counts_differ(tmp_path, monkeypatch) -> None:
+    session = [("user", "q1"), ("assistant", "4"), ("user", "q2"), ("assistant", "4")]
+    assert _backfilled(tmp_path, monkeypatch, ["4"], session) == [("assistant", "4")]
+
+
+def test_backfill_pairs_a_single_turn_whose_answer_text_differs(tmp_path, monkeypatch) -> None:
+    session = [("user", "q1"), ("assistant", "draft answer")]
+    assert _backfilled(tmp_path, monkeypatch, ["rewritten answer"], session) == [
+        ("user", "q1"), ("assistant", "rewritten answer"),
+    ]
+
+
 def test_backfill_skips_internal_subagent_results(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("nanobot.config.paths.get_data_dir", lambda: tmp_path)
     key = "websocket:t-subagent"

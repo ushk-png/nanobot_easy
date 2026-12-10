@@ -184,7 +184,8 @@ async def test_continuation_refusal_preserves_response_and_pending_messages(queu
     )
 
 
-def test_active_goal_autocontinues_after_explicit_proceed_reply():
+@pytest.mark.parametrize("reply", ["진행해줘", "start the goal"])
+def test_active_goal_autocontinues_after_explicit_proceed_reply(reply):
     meta = {
         GOAL_STATE_KEY: {
             "status": "active",
@@ -196,8 +197,20 @@ def test_active_goal_autocontinues_after_explicit_proceed_reply():
     assert should_autocontinue_sustained_goal(
         meta,
         message_metadata={},
-        user_message="진행해줘",
+        user_message=reply,
     ) is True
+
+
+def test_legacy_start_command_cannot_bypass_a_pending_approval():
+    meta = {
+        GOAL_STATE_KEY: {
+            "status": "active",
+            "objective": "Finish the migration after explicit approval.",
+            "requires_user_approval": True,
+        },
+    }
+
+    assert should_autocontinue_sustained_goal(meta, user_message="start the goal") is False
 
 
 def test_active_goal_autocontinues_for_internal_continuation_slice():

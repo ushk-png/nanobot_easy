@@ -19,8 +19,8 @@ from loguru import logger
 from nanobot.config.paths import get_webui_dir
 from nanobot.session.automation_turns import is_automation_kind
 from nanobot.session.history_visibility import is_hidden_history_message
-from nanobot.session.manager import SessionManager
 from nanobot.webui.metadata import WEBUI_MESSAGE_SOURCE_METADATA_KEY, WEBUI_TURN_METADATA_KEY
+from nanobot.webui.thread_paths import thread_path
 
 WEBUI_TRANSCRIPT_SCHEMA_VERSION = 3
 WEBUI_FORK_MARKER_EVENT = "fork_marker"
@@ -120,13 +120,11 @@ def _media_kind_from_name(name: str) -> str:
 
 
 def webui_transcript_path(session_key: str) -> Path:
-    stem = SessionManager.safe_key(session_key)
-    return get_webui_dir() / f"{stem}.jsonl"
+    return thread_path(get_webui_dir(), session_key, ".jsonl")
 
 
 def webui_transcript_segments_dir(session_key: str) -> Path:
-    stem = SessionManager.safe_key(session_key)
-    return get_webui_dir() / f"{stem}.segments"
+    return thread_path(get_webui_dir(), session_key, ".segments")
 
 
 def _webui_transcript_manifest_path(session_key: str) -> Path:
@@ -134,8 +132,7 @@ def _webui_transcript_manifest_path(session_key: str) -> Path:
 
 
 def _legacy_webui_thread_path(session_key: str) -> Path:
-    stem = SessionManager.safe_key(session_key)
-    return get_webui_dir() / f"{stem}.json"
+    return thread_path(get_webui_dir(), session_key, ".json")
 
 
 class _TranscriptTurnRef(NamedTuple):
@@ -968,6 +965,29 @@ def _find_unique_session_turn(
     return found
 
 
+def _find_session_turn_by_final_answer(
+    session_turns: list[tuple[dict[str, Any], tuple[str, ...]]],
+    pending: list[tuple[str, ...]],
+    start: int,
+) -> int | None:
+    """Match on the final answer; the session also keeps progress text the transcript may lack.
+
+    ``pending`` holds this transcript turn's signature followed by the later ones. Repeated
+    answers are paired in order, and only when both sides have the same number of them.
+    """
+    signature = pending[0]
+    if not signature:
+        return None
+    candidates = [
+        index
+        for index in range(start, len(session_turns))
+        if session_turns[index][1][-1] == signature[-1]
+        and set(signature) <= set(session_turns[index][1])
+    ]
+    repeats = sum(1 for other in pending if other and other[-1] == signature[-1])
+    return candidates[0] if candidates and len(candidates) == repeats else None
+
+
 def _with_backfilled_user(
     records: list[dict[str, Any]],
     user_event: dict[str, Any],
@@ -992,10 +1012,19 @@ def inject_missing_user_events_from_session(
 
     out: list[dict[str, Any]] = []
     session_cursor = 0
-    for turn in _split_transcript_turns(lines):
+    turns = _split_transcript_turns(lines)
+    signatures = [_transcript_turn_signature(turn) for turn in turns]
+    for position, turn in enumerate(turns):
         has_user = any(rec.get("event") == "user" for rec in turn)
-        signature = _transcript_turn_signature(turn)
+        signature = signatures[position]
         match_index = _find_unique_session_turn(session_turns, signature, session_cursor)
+        if match_index is None:
+            match_index = _find_session_turn_by_final_answer(
+                session_turns, signatures[position:], session_cursor
+            )
+        # One turn on each side belongs together even if the stored answer text differs.
+        if match_index is None and signature and len(turns) == len(session_turns) == 1:
+            match_index = 0
         if match_index is None:
             out.extend(turn)
             continue

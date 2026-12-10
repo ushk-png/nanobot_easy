@@ -1412,3 +1412,63 @@ async def test_injection_cycle_cap_on_error_path():
     assert result.had_injections is True
     # Should cap: _MAX_INJECTION_CYCLES drained rounds + 1 final round that breaks
     assert call_count["n"] == _MAX_INJECTION_CYCLES + 1
+
+
+@pytest.mark.asyncio
+async def test_dispatch_capacity_rejects_overload_but_stop_still_works(tmp_path):
+    from nanobot.bus.events import InboundMessage
+
+    loop = _make_loop(tmp_path)
+    loop._dispatch_capacity = 1
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def dispatch(msg):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    loop._dispatch = dispatch
+    server = asyncio.create_task(loop.run())
+    try:
+        def message(chat_id, content):
+            return InboundMessage(channel="cli", sender_id="user", chat_id=chat_id, content=content)
+
+        await loop.bus.publish_inbound(message("active", "first"))
+        await asyncio.wait_for(entered.wait(), 2)
+        await loop.bus.publish_inbound(message("overflow", "second"))
+        rejected = await asyncio.wait_for(loop.bus.consume_outbound(), 2)
+        assert rejected.chat_id == "overflow"
+        assert "busy" in rejected.content
+        await loop.bus.publish_inbound(message("active", "/stop"))
+        await asyncio.wait_for(cancelled.wait(), 2)
+    finally:
+        loop.stop()
+        server.cancel()
+        await asyncio.gather(server, return_exceptions=True)
+        await loop._cancel_active_tasks("cli:active")
+
+
+@pytest.mark.asyncio
+async def test_full_queue_busy_reply_keeps_goal_waiting_for_approval(tmp_path):
+    from nanobot.bus.events import InboundMessage
+
+    loop = _make_loop(tmp_path)
+    loop._dispatch_capacity = 0
+    queue = asyncio.Queue(maxsize=1)
+    queue.put_nowait("already full")
+    loop._pending_queues["cli:c"] = queue
+    session = loop.sessions.get_or_create("cli:c")
+    session.metadata = {"goal_state": {"status": "active", "requires_user_approval": True}}
+    loop.sessions.save(session)
+    server = asyncio.create_task(loop.run())
+    try:
+        await loop.bus.publish_inbound(InboundMessage(channel="cli", sender_id="u", chat_id="c", content="approved"))
+        assert "busy" in (await asyncio.wait_for(loop.bus.consume_outbound(), 2)).content
+        assert session.metadata["goal_state"] == {"status": "active", "requires_user_approval": True}
+    finally:
+        loop.stop()
+        server.cancel()
+        await asyncio.gather(server, return_exceptions=True)

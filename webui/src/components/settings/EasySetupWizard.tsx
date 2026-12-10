@@ -13,7 +13,7 @@ import type {
 } from "@/lib/types";
 
 import { AgentToolsSettings } from "@/components/settings/AgentToolsSettings";
-import { agentProviderIsConfigured } from "@/components/settings/settings-helpers";
+import { agentProviderIsConfigured, isListedProvider } from "@/components/settings/settings-helpers";
 import { SettingsGroup, SettingsRow } from "@/components/settings/settings-primitives";
 import {
   ModelIdPicker,
@@ -347,7 +347,9 @@ export function ModelStep({
         >
           <div className="flex flex-wrap justify-end gap-2">
             <ProviderPicker
-              providers={settings.providers.map((provider) => ({ name: provider.name, label: provider.label }))}
+              providers={settings.providers
+                .filter(isListedProvider)
+                .map((provider) => ({ name: provider.name, label: provider.label }))}
               value={form.provider}
               emptyLabel={tx("settings.models.provider", "Provider")}
               showProviderLogos={showBrandLogos}
