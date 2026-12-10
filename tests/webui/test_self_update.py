@@ -197,12 +197,13 @@ def test_web_build_is_swapped_and_restored(repos, monkeypatch, tmp_path):
 def test_gateways_restart_personas_first_and_the_asking_one_last():
     root = Path("/repo")
     ps = "\n".join([
-        "10 /py -m nanobot gateway --foreground --port 18792 --workspace /repo/.local/workspace "
+        "10 /v/Python -m nanobot gateway --foreground --port 18792 --workspace /repo/.local/workspace "
         "--config /repo/.local/config.json",
-        "11 /py /repo/.venv/bin/nanobot gateway --config /repo/.local/config.rees.json --port 18793",
-        "12 /py /repo/.venv/bin/nanobot gateway --config /repo/.local/config.testy.json --port 18797",
-        "13 /py /other/bin/nanobot gateway --config /other/config.json --port 1",
+        "11 /v/python3.12 /repo/.venv/bin/nanobot gateway --config /repo/.local/config.rees.json --port 18793",
+        "12 /v/python /repo/.venv/bin/nanobot gateway --config /repo/.local/config.testy.json --port 18797",
+        "13 /usr/bin/python3 /other/bin/nanobot gateway --config /other/config.json --port 1",
         "14 vim /repo/nanobot/gateway",
+        "15 /bin/zsh -c grep nanobot gateway --config /repo/.local/config.genie.json",
     ])  # fmt: skip
 
     names = [g.name for g in runner.parse_gateways(root, ps, None)]

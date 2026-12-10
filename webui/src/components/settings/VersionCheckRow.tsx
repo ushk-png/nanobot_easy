@@ -113,7 +113,9 @@ export function VersionCheckRow({ currentVersion }: { currentVersion?: string })
           </div>
           <div className="mt-0.5 text-[12px] leading-5 text-muted-foreground">
             {currentVersion ? `v${currentVersion}` : "nanobot"}
-            {checkout ? ` · ${checkout.current}` : null}
+            {checkout
+              ? ` · ${run?.state === "succeeded" ? checkout.latest : checkout.current}`
+              : null}
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-2">

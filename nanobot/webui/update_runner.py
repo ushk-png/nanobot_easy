@@ -191,6 +191,17 @@ def _option(argv: list[str], name: str) -> str | None:
     return None
 
 
+def _is_gateway_command(argv: list[str]) -> bool:
+    """`nanobot gateway` being run, not a shell whose command text merely mentions it."""
+    program = Path(argv[0]).name.lower() if argv else ""
+    if not (program.startswith("python") or program == "nanobot"):
+        return False
+    return any(
+        Path(arg).name == "nanobot" and argv[index + 1] == "gateway"
+        for index, arg in enumerate(argv[:-1])
+    )
+
+
 def _same_file(first: str | None, second: str | None) -> bool:
     return bool(first and second) and os.path.realpath(first) == os.path.realpath(second)
 
@@ -206,10 +217,7 @@ def parse_gateways(
             argv = shlex.split(command)
         except ValueError:
             continue
-        if not any(
-            Path(arg).name == "nanobot" and argv[index + 1] == "gateway"
-            for index, arg in enumerate(argv[:-1])
-        ):
+        if not _is_gateway_command(argv):
             continue
         asked = pid.isdigit() and int(pid) == initiator_pid
         config = _option(argv, "--config") or (initiator if asked else None)
@@ -452,8 +460,11 @@ def run_update(
         write_status(root, status)
         report(labels[name] + (f": {gateway}" if gateway else ""))
 
-    def finish(state: str, message: str, error: str | None = None) -> dict[str, Any]:
-        status.update(state=state, message=message, error=error, gateway=None)
+    def finish(
+        state: str, message: str, error: str | None = None, *, detail: bool = True
+    ) -> dict[str, Any]:
+        # The web screen already has its own headline for a plain success.
+        status.update(state=state, message=message if detail else None, error=error, gateway=None)
         write_status(root, status)
         report(message)
         return status
@@ -493,7 +504,7 @@ def run_update(
         asker_missed = initiator and not any(_same_file(g.config, initiator) for g in gateways)
         if not restart or asker_missed:
             return finish("succeeded", "업데이트했습니다. 직접 재시작하면 적용됩니다.")
-        return finish("succeeded", "업데이트를 마쳤습니다.")
+        return finish("succeeded", "업데이트를 마쳤습니다.", detail=False)
     except Exception as exc:  # whatever happens, the status must say how it ended
         code = exc.code if isinstance(exc, UpdateError) else "unexpected"
         reason = str(exc) or type(exc).__name__
@@ -533,7 +544,7 @@ def _inside_gateway() -> bool:
             ["ps", "-ww", "-o", "ppid=,command=", "-p", str(pid)], capture_output=True, text=True
         )
         parent, _, command = done.stdout.strip().partition(" ")
-        if "nanobot gateway" in command:
+        if _is_gateway_command(command.split()):
             return True
         if not parent.isdigit() or int(parent) <= 1:
             return False
