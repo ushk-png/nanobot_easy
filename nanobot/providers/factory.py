@@ -106,7 +106,7 @@ def _make_provider_core(
     elif (
         backend == "openai_compat"
         and spec
-        and spec.is_direct
+        and (spec.is_direct or spec.is_local)
         and not spec.default_api_base
         and not (p and p.api_base)
     ):

@@ -47,7 +47,7 @@ const OPENAI_API_TYPE_OPTIONS: Array<{ value: ProviderApiType; label: string }> 
 ];
 
 const LOCAL_UNCONFIGURED_PROVIDER_ORDER = new Map(
-  ["vllm", "ollama", "lm_studio", "atomic_chat", "ovms"].map((name, index) => [
+  ["vllm", "sglang", "llama_cpp", "ollama", "lm_studio", "atomic_chat", "ovms"].map((name, index) => [
     name,
     index,
   ]),

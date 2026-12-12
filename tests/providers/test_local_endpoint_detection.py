@@ -119,3 +119,16 @@ class TestLocalKeepaliveConfig:
         pool = provider._client._client._transport._pool
         # Default httpx keepalive is 5.0s
         assert pool._keepalive_expiry == 5.0
+
+
+class TestIntranetHostnames:
+    """Offline intranets use host names, not only private IPs."""
+
+    def test_single_label_host(self):
+        assert _is_local_endpoint(None, "http://gpu-server:8000/v1") is True
+
+    def test_lan_suffix_host(self):
+        assert _is_local_endpoint(None, "http://llm.corp.local:8000/v1") is True
+
+    def test_public_host_is_not_local(self):
+        assert _is_local_endpoint(None, "https://api.example.com/v1") is False

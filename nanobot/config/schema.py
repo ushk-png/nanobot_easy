@@ -351,6 +351,7 @@ class ProvidersConfig(Base):
     atomic_chat: ProviderConfig = Field(default_factory=ProviderConfig)  # Atomic Chat local models
     ovms: ProviderConfig = Field(default_factory=ProviderConfig)  # OpenVINO Model Server (OVMS)
     sglang: ProviderConfig = Field(default_factory=ProviderConfig)  # SGLang local models
+    llama_cpp: ProviderConfig = Field(default_factory=ProviderConfig)  # llama.cpp llama-server
     gemini: ProviderConfig = Field(default_factory=ProviderConfig)
     moonshot: ProviderConfig = Field(default_factory=ProviderConfig)
     kimi_coding: ProviderConfig = Field(default_factory=ProviderConfig)  # Kimi Coding Plan (Anthropic Messages API)

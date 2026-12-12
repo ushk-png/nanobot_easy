@@ -290,6 +290,9 @@ _RESPONSES_FAILURE_THRESHOLD = 3
 _RESPONSES_PROBE_INTERVAL_S = 300  # 5 minutes
 
 
+_LAN_HOST_SUFFIXES = (".local", ".lan", ".internal", ".intranet", ".corp", ".home.arpa")
+
+
 def _is_local_endpoint(
     spec: "ProviderSpec | None",
     api_base: str | None,
@@ -317,7 +320,9 @@ def _is_local_endpoint(
     try:
         addr = ip_address(host)
     except ValueError:
-        return False
+        # Intranet names such as "gpu-server" or "llm.corp.local" never resolve
+        # on the public internet, so a corporate proxy cannot reach them either.
+        return "." not in host or host.endswith(_LAN_HOST_SUFFIXES)
     return addr.is_loopback or addr.is_private
 
 

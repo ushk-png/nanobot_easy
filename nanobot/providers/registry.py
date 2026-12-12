@@ -605,6 +605,16 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         detect_by_base_keyword="30000",
         default_api_base="http://localhost:30000/v1",
     ),
+    # llama.cpp llama-server (local, OpenAI-compatible) — https://github.com/ggml-org/llama.cpp
+    ProviderSpec(
+        name="llama_cpp",
+        keywords=("llama.cpp", "llama-cpp", "llama_cpp", "llamacpp", "llama-server"),
+        env_key="",
+        display_name="llama.cpp",
+        backend="openai_compat",
+        is_local=True,
+        default_api_base="http://localhost:8080/v1",
+    ),
     # === NVIDIA NIM (NVIDIA Inference Microservices) =======================
     # Keys start with "nvapi-", base URL at integrate.api.nvidia.com
     ProviderSpec(

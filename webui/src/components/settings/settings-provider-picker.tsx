@@ -94,6 +94,8 @@ export const PROVIDER_ICONS: Record<string, LucideIcon> = {
   searxng: Search,
   tavily: Search,
   vllm: Cpu,
+  sglang: Cpu,
+  llama_cpp: Cpu,
   ollama: Cpu,
   lm_studio: Cpu,
   atomic_chat: Cpu,
