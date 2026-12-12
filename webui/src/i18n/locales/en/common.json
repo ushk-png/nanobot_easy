@@ -285,7 +285,32 @@
       "checking": "Checking...",
       "checkForUpdates": "Check for updates",
       "upToDate": "You're up to date",
-      "updateAvailable": "Update available v{{version}}"
+      "updateAvailable": "Update available v{{version}}",
+      "updateNow": "Update now",
+      "newChanges": "New changes: {{total}}",
+      "moreChanges": "and {{total}} more",
+      "updateHint": "Bots restart one at a time. If one does not come back, the previous version is restored.",
+      "updateStep": {
+        "checking": "Checking for the new version…",
+        "testing": "Testing the new version separately…",
+        "building": "Building the web screen…",
+        "applying": "Applying the update…",
+        "restarting": "Restarting {{name}}…",
+        "rolling_back": "Restoring the previous version…"
+      },
+      "updateWaiting": "Waiting for nanobot to come back…",
+      "updateResult": {
+        "succeeded": "Update complete",
+        "failed": "Nothing was changed",
+        "rolled_back": "The update failed, so the previous version was restored",
+        "broken": "The update failed and nanobot needs attention"
+      },
+      "reloadPage": "Reload page",
+      "blocker": {
+        "dirty": "This folder has uncommitted edits, so it cannot be updated.",
+        "diverged": "This folder has its own commits, so the update cannot be merged automatically.",
+        "dependencies": "This update needs new Python packages. Install it from a terminal."
+      }
     },
     "mcp": {
       "allCategories": "All categories",
@@ -620,7 +645,7 @@
         "none": "No next run"
       },
       "message": {
-    "loadRemoteMedia": "Load external media",
+        "loadRemoteMedia": "Load external media",
         "showMore": "Show full message",
         "showLess": "Show less"
       },

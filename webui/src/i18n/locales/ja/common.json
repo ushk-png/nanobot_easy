@@ -436,7 +436,32 @@
       "checking": "確認中...",
       "checkForUpdates": "アップデートを確認",
       "upToDate": "最新の状態です",
-      "updateAvailable": "アップデートがあります v{{version}}"
+      "updateAvailable": "アップデートがあります v{{version}}",
+      "updateNow": "アップデート",
+      "newChanges": "新しい変更: {{total}}件",
+      "moreChanges": "ほか{{total}}件",
+      "updateHint": "ボットは1つずつ再起動します。起動しない場合は以前のバージョンに戻します。",
+      "updateStep": {
+        "checking": "新しいバージョンを確認中…",
+        "testing": "新しいバージョンを別の場所でテスト中…",
+        "building": "Web画面をビルド中…",
+        "applying": "アップデートを適用中…",
+        "restarting": "{{name}} を再起動中…",
+        "rolling_back": "以前のバージョンに戻しています…"
+      },
+      "updateWaiting": "nanobot の再起動を待っています…",
+      "updateResult": {
+        "succeeded": "アップデートが完了しました",
+        "failed": "何も変更していません",
+        "rolled_back": "アップデートに失敗したため、以前のバージョンに戻しました",
+        "broken": "アップデートに失敗しました。確認が必要です"
+      },
+      "reloadPage": "ページを再読み込み",
+      "blocker": {
+        "dirty": "コミットされていない変更があるためアップデートできません。",
+        "diverged": "このフォルダ独自のコミットがあるため自動でマージできません。",
+        "dependencies": "新しい Python パッケージが必要です。ターミナルからインストールしてください。"
+      }
     },
     "mcp": {
       "allCategories": "すべてのカテゴリ",
@@ -617,7 +642,7 @@
         "none": "次回実行なし"
       },
       "message": {
-    "loadRemoteMedia": "Load external media",
+        "loadRemoteMedia": "Load external media",
         "showMore": "メッセージ全文を表示",
         "showLess": "折りたたむ"
       },

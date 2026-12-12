@@ -436,7 +436,32 @@
       "checking": "Recherche de mises à jour...",
       "checkForUpdates": "Rechercher les mises à jour",
       "upToDate": "Vous êtes à jour",
-      "updateAvailable": "Mise à jour disponible v{{version}}"
+      "updateAvailable": "Mise à jour disponible v{{version}}",
+      "updateNow": "Mettre à jour",
+      "newChanges": "Nouveaux changements : {{total}}",
+      "moreChanges": "et {{total}} de plus",
+      "updateHint": "Les bots redémarrent un par un. Si l'un d'eux ne revient pas, la version précédente est restaurée.",
+      "updateStep": {
+        "checking": "Recherche de la nouvelle version…",
+        "testing": "Test de la nouvelle version à part…",
+        "building": "Construction de l'interface web…",
+        "applying": "Application de la mise à jour…",
+        "restarting": "Redémarrage de {{name}}…",
+        "rolling_back": "Restauration de la version précédente…"
+      },
+      "updateWaiting": "En attente du retour de nanobot…",
+      "updateResult": {
+        "succeeded": "Mise à jour terminée",
+        "failed": "Rien n'a été modifié",
+        "rolled_back": "La mise à jour a échoué, la version précédente a été restaurée",
+        "broken": "La mise à jour a échoué et nanobot doit être vérifié"
+      },
+      "reloadPage": "Recharger la page",
+      "blocker": {
+        "dirty": "Ce dossier contient des modifications non validées, la mise à jour est impossible.",
+        "diverged": "Ce dossier a ses propres commits, la fusion automatique est impossible.",
+        "dependencies": "Cette mise à jour nécessite de nouveaux paquets Python. Installez-la depuis un terminal."
+      }
     },
     "mcp": {
       "allCategories": "Toutes les catégories",
@@ -617,7 +642,7 @@
         "none": "Aucune prochaine exécution"
       },
       "message": {
-    "loadRemoteMedia": "Load external media",
+        "loadRemoteMedia": "Load external media",
         "showMore": "Afficher le message complet",
         "showLess": "Afficher moins"
       },

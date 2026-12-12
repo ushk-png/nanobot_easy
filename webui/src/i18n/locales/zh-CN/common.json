@@ -285,7 +285,32 @@
       "checking": "正在检查...",
       "checkForUpdates": "检查更新",
       "upToDate": "已是最新版本",
-      "updateAvailable": "有可用更新 v{{version}}"
+      "updateAvailable": "有可用更新 v{{version}}",
+      "updateNow": "立即更新",
+      "newChanges": "新变更：{{total}} 项",
+      "moreChanges": "另有 {{total}} 项",
+      "updateHint": "机器人会逐个重启。如果某个无法启动，将恢复到之前的版本。",
+      "updateStep": {
+        "checking": "正在检查新版本…",
+        "testing": "正在单独测试新版本…",
+        "building": "正在构建网页界面…",
+        "applying": "正在应用更新…",
+        "restarting": "正在重启 {{name}}…",
+        "rolling_back": "正在恢复到之前的版本…"
+      },
+      "updateWaiting": "正在等待 nanobot 恢复运行…",
+      "updateResult": {
+        "succeeded": "更新完成",
+        "failed": "未做任何更改",
+        "rolled_back": "更新失败，已恢复到之前的版本",
+        "broken": "更新失败，需要人工检查"
+      },
+      "reloadPage": "刷新页面",
+      "blocker": {
+        "dirty": "此文件夹有未提交的修改，无法更新。",
+        "diverged": "此文件夹有本地提交，无法自动合并。",
+        "dependencies": "此更新需要新的 Python 包，请在终端中安装。"
+      }
     },
     "mcp": {
       "allCategories": "全部分类",
@@ -617,7 +642,7 @@
         "none": "没有下次运行"
       },
       "message": {
-    "loadRemoteMedia": "Load external media",
+        "loadRemoteMedia": "Load external media",
         "showMore": "查看完整消息",
         "showLess": "收起消息"
       },

@@ -587,6 +587,23 @@ export interface VersionCheckResult {
     latestVersion: string;
     pypiUrl?: string;
   } | null;
+  /** Set when nanobot runs from a git checkout, which updates from its own main branch. */
+  checkout?: {
+    available: boolean;
+    current: string;
+    latest: string;
+    commits: string[];
+    commit_count: number;
+    blocker: "dirty" | "diverged" | "dependencies" | null;
+  } | null;
+}
+
+export interface UpdateStatus {
+  state: "running" | "succeeded" | "failed" | "rolled_back" | "broken";
+  step: string;
+  gateway: string | null;
+  message: string | null;
+  updated_at: number;
 }
 
 export async function checkVersion(
@@ -597,7 +614,31 @@ export async function checkVersion(
     `${base}/api/settings/version-check`,
     token,
     undefined,
-    10_000,
+    70_000,
+  );
+}
+
+export async function fetchUpdateStatus(
+  token: string,
+  base: string = "",
+): Promise<{ status: UpdateStatus | null }> {
+  return request<{ status: UpdateStatus | null }>(
+    `${base}/api/settings/update/status`,
+    token,
+    undefined,
+    API_READ_TIMEOUT_MS,
+  );
+}
+
+export async function startUpdate(
+  token: string,
+  base: string = "",
+): Promise<{ status: UpdateStatus | null }> {
+  return request<{ status: UpdateStatus | null }>(
+    `${base}/api/settings/update/start`,
+    token,
+    undefined,
+    40_000,
   );
 }
 
