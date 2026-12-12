@@ -35,6 +35,7 @@ from nanobot.providers.openai_responses import (
     convert_tools,
     parse_response_output,
 )
+from nanobot.utils.helpers import thinking_spans
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI as AsyncOpenAIType
@@ -184,7 +185,11 @@ def _extract_text_tool_calls(content: str | None) -> tuple[str | None, list[Tool
 
     tool_calls: list[ToolCallRequest] = []
     spans: list[tuple[int, int]] = []
+    # A call written inside a thinking block is reasoning text, not a request to run a tool.
+    thinking = thinking_spans(content)
     for match in _TEXT_TOOL_CALL_RE.finditer(content):
+        if any(start <= match.start() < end for start, end in thinking):
+            continue
         try:
             payload = json.loads(_strip_json_fence(match.group(1)))
         except Exception:
