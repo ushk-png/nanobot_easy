@@ -634,8 +634,10 @@ class AgentRunner:
                 messages.append({"role": "user", "content": CORRECTION, "_hidden_history": True})
                 return clean, True
             stop_reason = "incomplete"
-            assistant_message["content"] = INCOMPLETE
-            return INCOMPLETE, False
+            original = str(clean or "")
+            final = original + "\n\n" + INCOMPLETE if original.strip() else INCOMPLETE
+            assistant_message["content"] = final
+            return final, False
 
         governance_config = ContextGovernanceConfig(
             provider=self.provider,
@@ -1277,7 +1279,8 @@ class AgentRunner:
                 final_content, messages, spec.tools, tool_events,
                 spec.premature_final_session_metadata,
             ):
-                final_content = INCOMPLETE
+                original = str(final_content or "")
+                final_content = original + "\n\n" + INCOMPLETE if original.strip() else INCOMPLETE
             if spec.task_state is not None:
                 final_content, stop_reason = spec.task_state.completion_result(
                     final_content, check=spec.task_state.final_check(), exhausted=True,

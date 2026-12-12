@@ -89,7 +89,8 @@ async def test_second_promise_capped(tool):
     result, calls, _, _ = await run([response(tool=tool), response(tool=tool)])
     assert calls.await_count == 2
     assert result.stop_reason == "incomplete"
-    assert result.final_content == INCOMPLETE
+    # P1-23: the original reply is kept and the INCOMPLETE notice is appended.
+    assert result.final_content == "I'll run the tests now." + "\n\n" + INCOMPLETE
     assert sum(m.get("content") == CORRECTION for m in result.messages) == 1
 
 
@@ -120,7 +121,8 @@ async def test_disabled_default():
 async def test_no_budget_adds_no_call():
     result, calls, hook, _ = await run([response()], limit=1, streaming=True)
     assert calls.await_count == 1
-    assert result.final_content == INCOMPLETE
+    # P1-23: the original reply is kept and the INCOMPLETE notice is appended.
+    assert result.final_content == "I'll run the tests now." + "\n\n" + INCOMPLETE
     assert hook.ends == [False]
 
 
@@ -161,7 +163,8 @@ async def test_budget_finalization_promise():
     result, calls, _, _ = await run([response("", "read_file"), response()], limit=1)
     assert calls.await_count == 2  # existing finalization, no correction call
     assert result.stop_reason == "max_iterations"
-    assert result.final_content == INCOMPLETE
+    # P1-23: the finalizer's reply is kept and the INCOMPLETE notice is appended.
+    assert result.final_content == "I'll run the tests now." + "\n\n" + INCOMPLETE
 
 
 async def test_goal_continuation_after_observability_answer():
@@ -264,3 +267,33 @@ def test_refusal_to_act_and_approval_question_are_valid_finals(text) -> None:
 def test_question_earlier_in_the_reply_does_not_excuse_a_promise() -> None:
     assert is_premature_final("바꿀까요? 아닙니다. 지금 수정하겠습니다.",
                               [{"role": "user", "content": "설정 수정해줘"}], Tools(), [])
+
+
+# --- P1-23: keep the original answer and append the INCOMPLETE notice ----------
+
+FALSE_POSITIVE = (
+    "설정 파일 수정을 완료했습니다. 변경된 값은 port=8080 입니다. "
+    "이후 변경 사항이 생기면 다시 확인하겠습니다."
+)
+
+
+async def test_false_positive_keeps_original_answer_and_appends_incomplete():
+    # Two different replies, both ending in a work promise, so the repeated-answer
+    # stop does not replace the result before the premature-final check.
+    second = "port 설정을 8080으로 바꿨습니다. 다음 변경이 있으면 다시 확인하겠습니다."
+    result, calls, _, _ = await run(
+        [response(FALSE_POSITIVE), response(second)], user="설정 파일 수정해줘",
+    )
+    assert calls.await_count == 2  # one correction, unchanged
+    assert result.stop_reason == "incomplete"
+    assert second in result.final_content
+    assert INCOMPLETE in result.final_content
+    assert result.final_content == second + "\n\n" + INCOMPLETE
+    assert result.messages[-1]["content"] == result.final_content
+
+
+async def test_no_budget_false_positive_keeps_original_answer():
+    result, calls, _, _ = await run([response(FALSE_POSITIVE)], user="설정 파일 수정해줘", limit=1)
+    assert calls.await_count == 1
+    assert result.stop_reason == "incomplete"
+    assert result.final_content == FALSE_POSITIVE + "\n\n" + INCOMPLETE
