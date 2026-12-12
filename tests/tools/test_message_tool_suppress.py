@@ -56,7 +56,10 @@ class TestMessageToolSuppressLogic:
         result = await loop._process_message(msg)
 
         assert len(sent) == 1
-        assert result is None  # suppressed
+        # P1-27: "Done" differs from the message-tool text "Hello", so the final
+        # answer is delivered; only an identical final answer is suppressed.
+        assert result is not None
+        assert result.content == "Done"
 
     @pytest.mark.asyncio
     async def test_not_suppress_when_sent_to_different_target(self, tmp_path: Path) -> None:
@@ -187,3 +190,55 @@ class TestMessageToolTurnTracking:
             "Do not use this for a normal reply in the current chat"
             in tool.parameters["properties"]["content"]["description"]
         )
+
+
+class TestMessageToolProgressThenFinalAnswer:
+    """P1-27: a progress note sent with the message tool must not drop a different final answer."""
+
+    @staticmethod
+    async def _run(tmp_path: Path, tool_text: str, final_text: str):
+        loop = _make_loop(tmp_path)
+        tool_call = ToolCallRequest(
+            id="call1", name="message",
+            arguments=_message_args(content=tool_text, channel="feishu", chat_id="chat123"),
+        )
+        calls = iter([
+            LLMResponse(content="", tool_calls=[tool_call]),
+            LLMResponse(content=final_text, tool_calls=[]),
+        ])
+        loop.provider.chat_with_retry = AsyncMock(side_effect=lambda *a, **kw: next(calls))
+        loop.tools.get_definitions = MagicMock(return_value=[])
+
+        sent: list[OutboundMessage] = []
+        mt = loop.tools.get("message")
+        if isinstance(mt, MessageTool):
+            mt.set_send_callback(AsyncMock(side_effect=lambda m: sent.append(m)))
+
+        msg = InboundMessage(channel="feishu", sender_id="user1", chat_id="chat123", content="Do it")
+        result = await loop._process_message(msg)
+        return sent, result
+
+    @pytest.mark.asyncio
+    async def test_different_final_answer_is_delivered_after_progress_note(self, tmp_path: Path) -> None:
+        sent, result = await self._run(tmp_path, "작업 중입니다", "결과는 X")
+
+        assert [m.content for m in sent] == ["작업 중입니다"]
+        assert result is not None
+        assert result.content == "결과는 X"
+        assert result.channel == "feishu"
+
+    @pytest.mark.asyncio
+    async def test_same_final_answer_is_delivered_only_once(self, tmp_path: Path) -> None:
+        sent, result = await self._run(tmp_path, "결과는 X", "결과는 X")
+
+        delivered = [m.content for m in sent] + ([result.content] if result is not None else [])
+        assert delivered == ["결과는 X"]
+
+    @pytest.mark.asyncio
+    async def test_same_final_answer_with_surrounding_whitespace_is_still_suppressed(
+        self, tmp_path: Path
+    ) -> None:
+        sent, result = await self._run(tmp_path, "결과는 X", "  결과는 X\n")
+
+        assert [m.content for m in sent] == ["결과는 X"]
+        assert result is None
