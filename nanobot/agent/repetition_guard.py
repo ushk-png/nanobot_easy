@@ -59,14 +59,20 @@ def trim_repeated_sentences(
     parts = _SENTENCE_END.split(text)
     if len(parts) < max_repeats + 1:
         return text
-    counts: dict[str, int] = {}
+    previous: str | None = None
+    run = 0
     kept: list[str] = []
     for part in parts:
         key = " ".join(part.split())
         if len(key) >= min_sentence_chars:
-            counts[key] = counts.get(key, 0) + 1
-            if counts[key] > max_repeats:
+            run = run + 1 if key == previous else 1
+            previous = key
+            if run > max_repeats:
                 break
+        else:
+            # A different (short) sentence ends the current run.
+            previous = None
+            run = 0
         kept.append(part)
     if len(kept) == len(parts):
         return text
