@@ -1562,3 +1562,60 @@ def test_custom_provider_models_say_why_a_server_fails(
     payload = provider_models_payload({"provider": ["custom"]})
 
     assert (payload["status"], payload.get("reason")) == (status, reason)
+
+
+def test_local_server_model_list_ignores_environment_proxy(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = tmp_path / "config.json"
+    config = Config()
+    config.providers.vllm.api_base = "http://gpu-server:8000/v1"
+    save_config(config, config_path)
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", config_path)
+    seen: dict[str, object] = {}
+
+    def fake_get(url: str, **kwargs: object) -> httpx.Response:
+        seen.update(kwargs)
+        return httpx.Response(
+            200, json={"data": [{"id": "qwen"}]}, request=httpx.Request("GET", url)
+        )
+
+    def fake_post(url: str, **kwargs: object) -> httpx.Response:
+        seen["post_trust_env"] = kwargs.get("trust_env")
+        return httpx.Response(400, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("nanobot.webui.settings_api.httpx.get", fake_get)
+    monkeypatch.setattr("nanobot.webui.settings_api.httpx.post", fake_post)
+
+    payload = provider_models_payload({"provider": ["vllm"]})
+
+    assert payload["status"] == "available"
+    assert [row["id"] for row in payload["models"]] == ["qwen"]
+    assert seen["trust_env"] is False
+    assert seen["post_trust_env"] is False
+
+
+def test_llama_cpp_lists_models_from_its_default_port(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = tmp_path / "config.json"
+    save_config(Config(), config_path)
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", config_path)
+    urls: list[str] = []
+
+    def fake_get(url: str, **_: object) -> httpx.Response:
+        urls.append(url)
+        return httpx.Response(
+            200, json={"data": [{"id": "gguf-model"}]}, request=httpx.Request("GET", url)
+        )
+
+    monkeypatch.setattr("nanobot.webui.settings_api.httpx.get", fake_get)
+    monkeypatch.setattr(
+        "nanobot.webui.settings_api.httpx.post",
+        lambda url, **_: httpx.Response(400, request=httpx.Request("POST", url)),
+    )
+
+    payload = provider_models_payload({"provider": ["llama_cpp"]})
+
+    assert urls == ["http://localhost:8080/v1/models"]
+    assert payload["models"][0]["id"] == "gguf-model"

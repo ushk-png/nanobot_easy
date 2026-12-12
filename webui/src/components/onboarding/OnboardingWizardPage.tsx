@@ -28,6 +28,7 @@ const LOCAL_BACKENDS: Array<{ id: string; name: string; base: string }> = [
   { id: "lm_studio", name: "LM Studio", base: "http://localhost:1234/v1" },
   { id: "vllm", name: "vLLM", base: "" },
   { id: "sglang", name: "SGLang", base: "http://localhost:30000/v1" },
+  { id: "llama_cpp", name: "llama.cpp", base: "http://localhost:8080/v1" },
   { id: "ovms", name: "OpenVINO Model Server", base: "http://localhost:8000/v3" },
   { id: "atomic_chat", name: "Atomic Chat", base: "http://localhost:1337/v1" },
 ];

@@ -236,7 +236,11 @@ def _provider_requires_api_key(spec: Any) -> bool:
 def _provider_requires_api_base(spec: Any) -> bool:
     if spec.name == "azure_openai":
         return True
-    return bool(spec.backend == "openai_compat" and spec.is_direct and not spec.default_api_base)
+    return bool(
+        spec.backend == "openai_compat"
+        and (spec.is_direct or spec.is_local)
+        and not spec.default_api_base
+    )
 
 
 def _oauth_provider_status(spec: Any) -> dict[str, Any]:
@@ -515,6 +519,7 @@ def _chat_rejects_credential(api_base: str, headers: dict[str, str]) -> bool:
             json={},
             timeout=10.0,
             follow_redirects=False,
+            trust_env=False,
         )
     except (httpx.HTTPError, httpx.InvalidURL):
         return False
@@ -603,6 +608,8 @@ def provider_models_payload(query: QueryParams) -> dict[str, Any]:
             headers=headers,
             timeout=10.0,
             follow_redirects=False,
+            # A server on the user's own network is never behind the environment's proxy.
+            trust_env=not self_hosted,
         )
         response.raise_for_status()
         rows = _extract_model_rows(response.json())
