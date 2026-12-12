@@ -168,14 +168,14 @@ class WebUISettingsRouter:
         if path == "/api/settings/version-check":
             return await self._handle_settings_version_check(request)
         if path == "/api/settings/update/status":
-            return await self._handle_settings_update(request, update_status)
+            return await self._run_update_action(request, update_status)
         if path == "/api/settings/update/start":
             # Installs new code, so it follows the same local-only policy as package installs.
             if not self._allow_feature_package_install(connection, request):
                 return self._error_response(
                     403, "updating is only allowed from the computer nanobot runs on"
                 )
-            return await self._handle_settings_update(request, start_update)
+            return await self._run_update_action(request, start_update)
         mcp_action = _MCP_PRESET_ACTIONS_BY_PATH.get(path)
         if mcp_action is not None:
             return await self._handle_settings_mcp_presets(request, mcp_action)
@@ -541,9 +541,9 @@ class WebUISettingsRouter:
         return self._json_response(self._with_restart_state(payload, section="runtime"))
 
     async def _handle_settings_version_check(self, request: WsRequest) -> Response:
-        return await self._handle_settings_update(request, version_payload)
+        return await self._run_update_action(request, version_payload)
 
-    async def _handle_settings_update(
+    async def _run_update_action(
         self, request: WsRequest, action: Callable[[], dict[str, Any]]
     ) -> Response:
         if not self._authorized(request):
