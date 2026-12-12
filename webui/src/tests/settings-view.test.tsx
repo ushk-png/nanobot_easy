@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentManagementSettings } from "@/components/settings/AgentManagementSettings";
-import type { SettingsSectionKey } from "@/components/settings/settings-helpers";
+import {
+  normalizeContextWindowTokens,
+  type SettingsSectionKey,
+} from "@/components/settings/settings-helpers";
 
 import { SettingsView } from "@/components/settings/SettingsView";
 import { ClientProvider } from "@/providers/ClientProvider";
@@ -1015,6 +1018,48 @@ describe("SettingsView Apps catalog", () => {
         "/api/settings/model-configurations/update?name=sol&context_window_tokens=262144&reasoning_effort=max",
       ]),
     );
+  });
+
+  it("offers local-model context windows and saves one the old four did not include", async () => {
+    const fetchMock = switcherFetch(switcherPayload());
+    renderSettingsView({ initialSection: "models" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Advanced" }));
+    for (const label of ["8K", "32K", "64K", "128K", "200K", "256K", "500K"]) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "128K" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(requested(fetchMock, "/api/settings/model-configurations")).toEqual([
+        "/api/settings/model-configurations/update?name=sol&context_window_tokens=131072",
+      ]),
+    );
+  });
+
+  it("shows a saved context window that is not one of the presets as the selected value", async () => {
+    const payload = switcherPayload();
+    payload.agent.context_window_tokens = 16384;
+    switcherFetch(payload);
+    renderSettingsView({ initialSection: "models" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Advanced" }));
+    expect(screen.getByRole("button", { name: "16,384" })).toHaveAttribute("aria-pressed", "true");
+    for (const label of ["8K", "32K", "64K", "128K", "200K", "256K", "500K"]) {
+      expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "false");
+    }
+    // Nothing changed yet, so there is nothing to save.
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("keeps a context window from config.json instead of replacing it", () => {
+    expect(normalizeContextWindowTokens(16384)).toBe(16384);
+    expect(normalizeContextWindowTokens(8192)).toBe(8192);
+    expect(normalizeContextWindowTokens(2_000_000)).toBe(2_000_000);
+    expect(normalizeContextWindowTokens(0)).toBe(200_000);
+    expect(normalizeContextWindowTokens(null)).toBe(200_000);
+    expect(normalizeContextWindowTokens(undefined)).toBe(200_000);
   });
 
   it("deletes a saved model only after confirming, never the one in use", async () => {

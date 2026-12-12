@@ -102,7 +102,8 @@ _IMAGE_GENERATION_ASPECT_RATIOS = {
     "2:3",
     "21:9",
 }
-_CONTEXT_WINDOW_TOKEN_OPTIONS = {65_536, 200_000, 262_144, 500_000}
+_CONTEXT_WINDOW_TOKENS_MIN = 4_096
+_CONTEXT_WINDOW_TOKENS_MAX = 2_000_000
 _XAI_WEBUI_OAUTH_TIMEOUT_S = 600
 _XAI_WEBUI_OAUTH_MAX_FLOWS = 8
 _xai_webui_oauth_flows: dict[str, Any] = {}
@@ -682,9 +683,10 @@ def _parse_context_window_tokens(value: str | None) -> int | None:
         parsed = int(value)
     except ValueError:
         raise WebUISettingsError("context_window_tokens must be an integer") from None
-    if parsed not in _CONTEXT_WINDOW_TOKEN_OPTIONS:
+    if not _CONTEXT_WINDOW_TOKENS_MIN <= parsed <= _CONTEXT_WINDOW_TOKENS_MAX:
         raise WebUISettingsError(
-            "context_window_tokens must be 65536, 200000, 262144, or 500000"
+            "context_window_tokens must be between "
+            f"{_CONTEXT_WINDOW_TOKENS_MIN} and {_CONTEXT_WINDOW_TOKENS_MAX}"
         )
     return parsed
 

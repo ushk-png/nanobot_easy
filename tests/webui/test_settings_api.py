@@ -273,19 +273,68 @@ def test_update_model_configuration_accepts_context_window_options(
     assert saved.model_presets["codex"].context_window_tokens == 262144
 
 
-def test_update_context_window_rejects_unknown_values(
+def test_update_context_window_rejects_values_outside_the_range(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config_path = tmp_path / "config.json"
     save_config(Config(), config_path)
     monkeypatch.setattr("nanobot.config.loader._current_config_path", config_path)
+    before = config_path.read_bytes()
+
+    for value in ["4095", "0", "-8192", "2000001"]:
+        with pytest.raises(
+            WebUISettingsError,
+            match="context_window_tokens must be between 4096 and 2000000",
+        ):
+            update_agent_settings({"context_window_tokens": [value]})
+    with pytest.raises(WebUISettingsError, match="context_window_tokens must be an integer"):
+        update_agent_settings({"context_window_tokens": ["abc"]})
+    with pytest.raises(WebUISettingsError, match="context_window_tokens must be an integer"):
+        update_agent_settings({"context_window_tokens": ["8192.5"]})
+
+    assert config_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("value", [4096, 8192, 32768, 131072, 128000, 2_000_000])
+def test_update_agent_settings_accepts_any_value_in_the_range(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    value: int,
+) -> None:
+    config_path = tmp_path / "config.json"
+    save_config(Config(), config_path)
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", config_path)
+
+    payload = update_agent_settings({"context_window_tokens": [str(value)]})
+
+    assert payload["agent"]["context_window_tokens"] == value
+    assert load_config(config_path).agents.defaults.context_window_tokens == value
+
+
+def test_update_model_configuration_accepts_small_local_model_window_and_rejects_out_of_range(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "config.json"
+    config = Config()
+    config.model_presets["local"] = ModelPresetConfig(
+        label="Local",
+        provider="openai",
+        model="openai/gpt-4.1",
+    )
+    save_config(config, config_path)
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", config_path)
+
+    update_model_configuration({"name": ["local"], "context_window_tokens": ["32768"]})
+    assert load_config(config_path).model_presets["local"].context_window_tokens == 32768
 
     with pytest.raises(
         WebUISettingsError,
-        match="context_window_tokens must be 65536, 200000, 262144, or 500000",
+        match="context_window_tokens must be between 4096 and 2000000",
     ):
-        update_agent_settings({"context_window_tokens": ["128000"]})
+        update_model_configuration({"name": ["local"], "context_window_tokens": ["4095"]})
+    assert load_config(config_path).model_presets["local"].context_window_tokens == 32768
 
 
 def test_update_model_configuration_rejects_default_preset(

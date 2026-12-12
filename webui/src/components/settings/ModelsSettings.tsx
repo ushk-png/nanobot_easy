@@ -37,7 +37,10 @@ import {
 } from "@/components/settings/settings-provider-picker";
 
 const CONTEXT_WINDOW_OPTIONS = [
+  { value: "8192", label: "8K" },
+  { value: "32768", label: "32K" },
   { value: "65536", label: "64K" },
+  { value: "131072", label: "128K" },
   { value: "200000", label: "200K" },
   { value: "262144", label: "256K" },
   { value: "500000", label: "500K" },
@@ -52,6 +55,19 @@ type ProviderRow = SettingsPayload["providers"][number];
 export interface ModelOptions {
   contextWindowTokens?: number;
   reasoningEffort?: string;
+}
+
+// A saved value outside the presets (e.g. written straight into config.json) stays visible
+// and selected, so the screen never shows a window nobody chose.
+function contextWindowOptions(tokens: number): Array<{ value: string; label: string }> {
+  if (CONTEXT_WINDOW_OPTIONS.some((option) => option.value === String(tokens))) {
+    return CONTEXT_WINDOW_OPTIONS;
+  }
+  const custom = { value: String(tokens), label: tokens.toLocaleString("en-US") };
+  const at = CONTEXT_WINDOW_OPTIONS.findIndex((option) => Number(option.value) > tokens);
+  return at < 0
+    ? [...CONTEXT_WINDOW_OPTIONS, custom]
+    : [...CONTEXT_WINDOW_OPTIONS.slice(0, at), custom, ...CONTEXT_WINDOW_OPTIONS.slice(at)];
 }
 
 function contextWindowLabel(tokens: number): string {
@@ -389,7 +405,7 @@ function AdvancedModelSettings({
         >
           <SegmentedControl
             value={String(contextDraft)}
-            options={CONTEXT_WINDOW_OPTIONS}
+            options={contextWindowOptions(contextTokens)}
             onChange={(value) => setContextDraft(Number(value))}
           />
         </SettingsRow>
