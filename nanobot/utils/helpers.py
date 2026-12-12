@@ -163,6 +163,22 @@ def strip_reasoning_tags(text: object) -> str:
     return text.strip()
 
 
+def thinking_spans(text: str) -> list[tuple[int, int]]:
+    """Character spans of thinking blocks, including one that is never closed."""
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    opening = re.compile(rf"<(?P<tag>{_THINKING_TAG})>")
+    while (opened := opening.search(text, cursor)) is not None:
+        closing = text.find(f"</{opened.group('tag')}>", opened.end())
+        if closing < 0:
+            spans.append((opened.start(), len(text)))
+            break
+        end = closing + len(opened.group("tag")) + 3
+        spans.append((opened.start(), end))
+        cursor = end
+    return spans
+
+
 def extract_think(text: str) -> tuple[str | None, str]:
     """Extract thinking content from inline thinking tags.
 

@@ -981,6 +981,16 @@ class ExecTool(Tool):
                         + _WORKSPACE_BOUNDARY_NOTE
                     )
 
+            # A cd changes the directory every later relative path is read from, but its
+            # argument ("..", "$HOME", "-", "/") is not an absolute path or "../" to the checks above.
+            media_path = get_media_dir().resolve()
+            for target in self._cd_targets(cmd):
+                if self._cd_leaves_workspace(target, cwd_path, resolved_workspace, media_path):
+                    return ToolResult.error(
+                        "Error: Command blocked by safety guard (cd leaves the working dir)"
+                        + _WORKSPACE_BOUNDARY_NOTE
+                    )
+
         # Last, so the workspace-boundary and allow/deny messages keep priority. An allow-list entry
         # does not exempt a command from this check.
         if self.protect_credentials:
@@ -993,6 +1003,78 @@ class ExecTool(Tool):
                     f"{target}). Use the settings pages or ask the owner to change credentials."
                 )
         return None
+
+    # Words after which the next word is again the start of a command.
+    _COMMAND_PREFIX_WORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "time"})
+
+    @classmethod
+    def _cd_targets(cls, command: str) -> list[str | None]:
+        """The argument of every cd in command position; None for a bare cd."""
+        separators = set(";&|")
+        targets: list[str | None] = []
+        for line in command.splitlines() or [command]:
+            try:
+                lexer = shlex.shlex(line, posix=not _IS_WINDOWS, punctuation_chars=";&|")
+                lexer.whitespace_split = True
+                tokens = list(lexer)
+            except ValueError:
+                # Malformed quoting must not hide a cd from the check.
+                tokens = re.sub(r"([;&|])", r" \1 ", line).split()
+            at_command = True
+            index = 0
+            while index < len(tokens):
+                token = tokens[index]
+                index += 1
+                if set(token) <= separators:
+                    at_command = True
+                    continue
+                word = token.lstrip("({")
+                if at_command and (not word or word in cls._COMMAND_PREFIX_WORDS):
+                    continue
+                if not (at_command and word == "cd"):
+                    at_command = False
+                    continue
+                at_command = False
+                target: str | None = None
+                while index < len(tokens) and not set(tokens[index]) <= separators:
+                    argument = tokens[index]
+                    index += 1
+                    is_option = (argument.startswith("-") and len(argument) > 1) or (
+                        _IS_WINDOWS and argument.lower() == "/d"
+                    )
+                    if is_option:
+                        if argument == "--":
+                            if index < len(tokens) and not set(tokens[index]) <= separators:
+                                target = tokens[index]
+                                index += 1
+                            break
+                        continue
+                    target = argument
+                    break
+                targets.append(target)
+        return targets
+
+    @staticmethod
+    def _cd_leaves_workspace(
+        target: str | None,
+        cwd_path: Path,
+        resolved_workspace: Path | None,
+        media_path: Path,
+    ) -> bool:
+        if target == "-" or target == "..":
+            return True
+        if target is not None and ("$" in target or chr(96) in target):
+            return True  # the shell decides where this goes
+        try:
+            if target is None:
+                destination = Path.home().resolve()  # a bare cd goes to the home directory
+            else:
+                destination = (cwd_path / Path(target).expanduser()).resolve()
+        except Exception:
+            return True
+        if is_path_within(destination, cwd_path) or is_path_within(destination, media_path):
+            return False
+        return resolved_workspace is None or not is_path_within(destination, resolved_workspace)
 
     @staticmethod
     def _gateway_lifecycle_guard(command: str) -> str | None:

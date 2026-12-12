@@ -36,6 +36,10 @@ class CronJobSkippedError(Exception):
     """Raised by cron callbacks when a job was intentionally skipped."""
 
 
+# Pause before re-arming after a failed tick, so a persistent error cannot spin the event loop.
+_TIMER_FAILURE_RETRY_S = 5.0
+
+
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -565,25 +569,43 @@ class CronService:
         ]
         return min(times) if times else None
 
-    def _arm_timer(self) -> None:
-        """Schedule the next timer tick."""
+    def _arm_timer(self, *, min_delay_s: float = 0.0) -> None:
+        """Schedule the next timer tick, no sooner than *min_delay_s* from now."""
         if self._timer_task and self._timer_task is not asyncio.current_task():
             self._timer_task.cancel()
 
         if not self._running:
             return
 
-        next_wake = self._get_next_wake_ms()
+        try:
+            next_wake = self._get_next_wake_ms()
+        except Exception:
+            # Without a wake time the timer would die here; fall back to the longest sleep.
+            logger.exception("Cron: next wake calculation failed")
+            next_wake = None
+            min_delay_s = max(min_delay_s, _TIMER_FAILURE_RETRY_S)
         if next_wake is None:
             delay_ms = self.max_sleep_ms
         else:
             delay_ms = min(self.max_sleep_ms, max(0, next_wake - _now_ms()))
-        delay_s = delay_ms / 1000
+        delay_s = max(delay_ms / 1000, min_delay_s)
 
         async def tick():
             await asyncio.sleep(delay_s)
-            if self._running:
+            if not self._running:
+                return
+            try:
                 await self._on_timer(wait_for_jobs=False)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # A failure outside job execution (store load, next-wake calculation)
+                # must not leave the timer unarmed, or no job would ever run again.
+                logger.exception("Cron: timer tick failed")
+                if self._running:
+                    # Wait before retrying so a persistent failure cannot spin the loop
+                    # and flood the log.
+                    self._arm_timer(min_delay_s=_TIMER_FAILURE_RETRY_S)
 
         self._timer_task = asyncio.create_task(tick())
 
